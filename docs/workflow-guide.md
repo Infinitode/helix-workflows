@@ -9,14 +9,17 @@ copied into consumer repos.
 A GitHub reusable workflow runs with the **caller's** checkout, not the
 workflow's own repo. So `helix-secrets-reusable.yml`:
 
-1. Resolves its own repo/ref from `GITHUB_WORKFLOW_REF` — i.e. the exact ref the
-   consumer pinned (`@main`, `@v1`, a SHA, …). Inputs `helix_repo` / `helix_ref`
-   override this (e.g. if you forked `helix-workflows` under another name).
+1. Takes its own repo and commit from `job.workflow_repository` and
+   `job.workflow_sha`, so it always loads the scanner that belongs to the ref the
+   consumer pinned (`@main`, `@v1`, a SHA, …), in forks too. Inputs
+   `helix_repo` / `helix_ref` override this. GitHub Enterprise Server does not
+   provide these values; there it uses `Infinitode/helix-workflows@main` unless
+   you set the inputs.
 2. Checks out the caller repo at the workspace root, and this central repo into
    `.helix-secrets/` beside it.
 3. Installs the scanner's locked dependencies (`npm ci` in
-   `.helix-secrets/` — onnxruntime-node for `model/model.onnx`; a failed
-   install warns and the scanner falls back to heuristic-proxy scoring).
+   `.helix-secrets/` — onnxruntime-node for `model/model.onnx`), trying three
+   times. If that fails the job fails: without the model there is no result.
 4. Runs `.helix-secrets/scripts/scan.mjs` against the caller's working tree.
    The scanner's own checkout is always excluded from the scan.
 
@@ -63,16 +66,15 @@ host a fork).
 | Input | Type | Default | Description |
 |---|---|---|---|
 | `preset` | string | `balanced` | `strict` / `balanced` / `sensitive` |
-| `paths` | string | `.` | Glob to limit scope (e.g. `src/**`) |
+| `paths` | string | `.` | Comma-separated files, folders or globs (e.g. `src/**/*.js,config`). Fails if nothing matches |
 | `fail_on_high` | boolean | `false` | Fail job if High findings exist |
 | `upload_sarif` | boolean | `true` | Upload SARIF to Code Scanning |
 | `sarif_required` | boolean | `false` | Fail job if SARIF upload fails (default tolerates it, e.g. private repos without GHAS) |
 | `comment_pr` | boolean | `true` | Post masked PR comment |
 | `helix_repo` | string | auto-detected | Override central scanner repo (forks/renames) |
-| `helix_ref` | string | caller's pinned ref | Override central scanner ref |
+| `helix_ref` | string | commit of the pinned workflow | Override scanner branch, tag or full 40-character SHA |
 
-Secret: `token` (optional) — a PAT used to check out the scanner repo and as
-`GITHUB_TOKEN`. Unneeded when the scanner repo is public (the caller token
+Secret: `token` (optional) — a PAT used to check out the scanner repo. Unneeded when the scanner repo is public (the caller token
 suffices) or when the token's access already includes it.
 
 > **This repo is public**, so the default caller `GITHUB_TOKEN` can check it
@@ -120,11 +122,18 @@ To block merges on High findings:
 
 ## Customizing scan scope
 
-- Reusable workflow: pass `paths: "src/**"` (or any glob your scanner supports).
+By default the scan covers what the experiment covers: every text file up to
+2 MiB in the repository, at most 12,000 files and 120 MiB. That includes
+committed `dist/`, `vendor/`, minified files and lockfiles. Files that Git
+ignores, the scanner's own checkout and its reports are left out.
+
+- Reusable workflow: pass `paths`, for example `paths: "src/**/*.js,config"`.
+  `*` stays inside one folder, `**` crosses folders, and a pattern without a
+  slash (`*.py`) applies at any depth.
 - Drop-in workflow: edit the `Run Helix Secrets scan` step to add `--paths "src/**"`.
-- Permanent defaults: a caller-provided `./config/helix.config.json` overrides
-  the central `config/helix.config.json` (`scan.exclude_globs` etc.). The
-  scanner's own checkout (`.helix-secrets/`) is always excluded regardless.
+- Permanent excludes: `scan.exclude_globs` in **your** repository's
+  `config/helix.config.json`, with the same glob rules. A pull request can
+  change that file, so every report states how many files it left out.
 
 ## Model access
 
@@ -139,10 +148,9 @@ to use it, with different access:
   preprocessor (`inference/preprocess.js`) + ONNX scoring
   (`inference/scorer.js` banding) entirely inside the runner — nothing is
   fetched from Infinitode at scan time and your source never leaves the
-  runner. If the ONNX install/load fails, the step warns and the scanner
-  continues in heuristic-proxy mode (check `ONNX: yes/no` in the summary);
-  `scripts/scan-heuristics.mjs` is also available as a standalone
-  zero-dependency heuristic scanner. Note the model file is part of this
+  runner. If the ONNX install or load fails, the job fails.
+  `scripts/scan-heuristics.mjs` is a separate quick local scan that needs no
+  npm packages; it does not use the model, so its findings differ. Note the model file is part of this
   public repo by design (consumers' workflows check it out at runtime) —
   the workbench's gated delivery below is a separate deployment concern.
 - **Interactive workbench (browser deployment of the same model):**
@@ -165,23 +173,25 @@ line without opening the workbench:
 - **SARIF:** the flagged (masked) line is attached as the region snippet, so
   Code Scanning alerts show the exact location.
 
-Masking is applied *inside* snippets: every candidate span on the shown
-lines — including matches on context lines — is replaced with its masked
-preview (`first4…last2 (len N)`), and lines are truncated. Raw secret values
-never appear in comments, summaries, SARIF, or artifacts. A demo of the
+Masking is applied *inside* snippets: every candidate on the shown lines is
+replaced with its masked preview — `first4…last2 (len N)`, or `*** (len N)` for
+values under 16 characters. Repeats of a value, other random-looking tokens and
+quoted passwords on those lines are masked as well, even if they were not
+flagged, and long lines are shortened around the finding. A demo of the
 consumer setup and the expected PR comment is in the README ("Demo").
 
 ## Reproducing locally
 
 ```bash
-npm ci   # onnxruntime-node from the lockfile (skip to test the heuristic proxy fallback)
+npm ci   # onnxruntime-node from the lockfile
 node scripts/scan.mjs --preset balanced --summary
-npm test # scorer parity + smoke test (full model + heuristic fallback)
+npm test # scorer vectors, parity with the experiment, behaviour of both scanners
 ```
 
 (from a checkout of this repo, or `.helix-secrets/scripts/scan.mjs` inside a
-consumer Actions workspace.) Compare SARIF findings with the workbench —
-same bands and reason codes.
+consumer Actions workspace.) Findings match the workbench: same files, lines,
+bands and reason codes. `tests/experiment-parity.mjs` checks this against
+findings recorded from the workbench's own worker.
 
 ## Verifying SARIF works
 
@@ -219,7 +229,7 @@ pick them up automatically; consumers pinned to `@v1`/a SHA stay frozen until
 they bump. If dependencies change, regenerate `package-lock.json`
 (`npm install`) in the same commit — workflows run `npm ci` against it.
 Keep `.github/workflows/helix-secrets-reusable.yml` at that path —
-the `uses:` reference and the `GITHUB_WORKFLOW_REF` self-detection depend on it.
+the `uses:` reference depends on it.
 
 ## Troubleshooting
 
@@ -245,11 +255,10 @@ the `uses:` reference and the `GITHUB_WORKFLOW_REF` self-detection depend on it.
   fork PRs use restricted tokens — SARIF still uploads.
 - **Too noisy / too quiet**: switch presets — `strict` suppresses, `sensitive`
   broadens. Thresholds in `model/config.json`.
-- **Summary says `ONNX: no (heuristic proxy)`**: the `Install ONNX runtime`
-  step failed (see its `::warning::` annotation) or the model failed to load.
-  The scan still completes with masked SARIF/JSON, but without ML scores.
-  Check `npm ci` logs in the scanner checkout; locally, `npm ci` then
-  `node scripts/scan.mjs --summary` should print `ONNX: yes`.
+- **Job fails with "the model could not be loaded" or "ONNX runtime could not be
+  installed"**: `npm ci` failed in the scanner checkout, usually because npm was
+  unreachable. Re-run the job. Locally, run `npm ci` first.
+- **Job fails with "matches no files"**: the `paths` input selects nothing.
 
 ## Support
 

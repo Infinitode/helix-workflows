@@ -1,7 +1,7 @@
 {
   "name": "helix-secrets-workflow",
   "version": "1.0.0",
-  "description": "Helix Secrets 1.0.0 — reusable GitHub Actions workflow with full ONNX model runtime (heuristic fallback included)",
+  "description": "Helix Secrets 1.0.0 — reusable GitHub Actions workflow with the full ONNX model",
   "private": true,
   "type": "module",
   "bin": {
@@ -13,7 +13,7 @@
     "scan:strict": "node scripts/scan.mjs --preset strict --summary",
     "scan:sensitive": "node scripts/scan.mjs --preset sensitive --summary",
     "scan:heuristics": "node scripts/scan-heuristics.mjs --preset balanced --summary",
-    "test": "node tests/scorer-parity.mjs && node tests/smoke.mjs"
+    "test": "node tests/scorer-parity.mjs && node tests/experiment-parity.mjs && node tests/smoke.mjs"
   },
   "dependencies": {
     "onnxruntime-node": "1.22.0"

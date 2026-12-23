@@ -1,99 +1,148 @@
-// Smoke test: full-model scanner + heuristic fallback on a temp fixture.
-// Tokens are generated at runtime (deterministic PRNG) so this file contains
-// no literal secret-shaped strings for the scanner to flag in self-scans.
-//
-//   npm ci && npm test
+// Behaviour of both scanners from the command line: masking, options, file
+// selection and failure. Run with `npm ci && npm test`.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import assert from "node:assert/strict";
+import { writeFixtureRepo } from "./fixture-repo.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const scanFull = path.join(root, "scripts/scan.mjs");
-const scanHeuristics = path.join(root, "scripts/scan-heuristics.mjs");
-
-// Deterministic pseudo-random token parts (seeded LCG).
-function genToken(prefix, alphabet, len, seed) {
-  let s = seed >>> 0;
-  const next = () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return alphabet[s % alphabet.length];
-  };
-  return prefix + Array.from({ length: len }, next).join("");
-}
-const awsLike = genToken("AKIA", "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", 16, 1234567);
-const apiSecret = genToken("", "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", 32, 987654321);
-const longSecret = genToken("", "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", 600, 555777);
-
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "helix-smoke-"));
-function readJson(p) { return JSON.parse(fs.readFileSync(p, "utf8")); }
+const folder = (name, files = {}) => {
+  const dir = path.join(tmp, name);
+  fs.mkdirSync(dir, { recursive: true });
+  for (const [file, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), text);
+  }
+  return dir;
+};
+function run(cwd, script, ...args) {
+  const summary = path.join(tmp, "summary.md");
+  fs.rmSync(summary, { force: true });
+  const r = spawnSync(process.execPath, [script, ...args], { cwd, encoding: "utf8", env: { ...process.env, GITHUB_ACTIONS: "true", GITHUB_STEP_SUMMARY: summary, HELIX_PRESET: "" } });
+  const read = (f) => (fs.existsSync(path.join(cwd, f)) ? fs.readFileSync(path.join(cwd, f), "utf8") : "");
+  const json = read("helix.redacted.json");
+  return {
+    status: r.status,
+    log: r.stdout + r.stderr,
+    report: json && JSON.parse(json),
+    summary: fs.existsSync(summary) ? fs.readFileSync(summary, "utf8") : "",
+    comment: read("helix.comment.md"),
+    everything: () => [r.stdout, r.stderr, json, read("helix.sarif"), read("helix.comment.md"), fs.existsSync(summary) ? fs.readFileSync(summary, "utf8") : ""].join("\n"),
+  };
+}
+const files = (r) => [...new Set(r.report.findings.map((f) => f.file))].sort();
+const token = (n, seed = 7) => { let s = seed; return Array.from({ length: n }, () => "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"[(s = (s * 48271) % 2147483647) % 56]).join(""); };
+const awsKey = (seed) => `AKIA${token(40, seed).toUpperCase().replace(/[^A-Z2-7]/g, "").slice(0, 16)}`;
+const test = (name, body) => { body(); console.log(`  ok   ${name}`); };
 
 try {
-  fs.mkdirSync(path.join(tmp, "src"), { recursive: true });
-  fs.writeFileSync(path.join(tmp, "src/app.js"), [
-    `const awsKey = "${awsLike}";`,
-    `const api_key = "${apiSecret}";`,
-    `const greeting = "hello world";`,
-    "const md = '" + "`".repeat(3) + "js';",
-    `const api_key = "${longSecret}";`,
-    ``,
-  ].join("\n"));
-  fs.writeFileSync(path.join(tmp, "src/clean.js"), `export const answer = 42;\n`);
+  for (const name of ["scan.mjs", "scan-heuristics.mjs"]) {
+    const script = path.join(root, "scripts", name);
+    console.log(name);
 
-  const hasOrt = fs.existsSync(path.join(root, "node_modules/onnxruntime-node"));
+    test("no raw value reaches any output", () => {
+      const repo = folder(`mask-${name}`);
+      writeFixtureRepo(repo);
+      const r = run(repo, script, "--preset", "sensitive", "--comment", "helix.comment.md");
+      assert.equal(r.status, 0, r.log);
+      assert.ok(r.report.findings.length > 20);
+      const out = r.everything().replaceAll('\\"', '"');
+      for (const file of fs.readdirSync(repo, { recursive: true }).map(String)) {
+        if (file.startsWith("helix.") || !fs.statSync(path.join(repo, file)).isFile()) continue;
+        for (const [run] of fs.readFileSync(path.join(repo, file), "utf8").matchAll(/[A-Za-z0-9+/]{16,}/g)) {
+          if (/^(.)\1+$/.test(run)) continue;
+          for (let i = 0; i + 12 <= run.length; i += 4) assert.ok(!out.includes(run.slice(i, i + 12)), `${file}: part of a ${run.length}-character value was printed`);
+        }
+      }
+    });
 
-  // ── Full-model scanner ──
-  const runFull = spawnSync(process.execPath, [
-    scanFull, "--preset", "balanced", "--paths", ".",
-    "--format", "sarif", "--output", "helix.sarif",
-    "--redacted-json", "helix.redacted.json", "--summary",
-  ], { cwd: tmp, encoding: "utf8" });
-  assert.equal(runFull.status, 0, `full scanner exit=${runFull.status}\n${runFull.stdout}\n${runFull.stderr}`);
+    test("a long token and a password next to a finding are masked too", () => {
+      const long = token(600, 99);
+      const repo = folder(`near-${name}`, { "a.js": `const x = "${long}";\nconst k = "${awsKey(5)}";\nconst password = "Winter24!";\n` });
+      const r = run(repo, script);
+      assert.ok(r.report.findings.length >= 1);
+      for (let i = 0; i < 600; i += 10) assert.ok(!r.everything().includes(long.slice(i, i + 10)));
+      assert.ok(!r.everything().includes("Winter24"));
+    });
 
-  const redacted = readJson(path.join(tmp, "helix.redacted.json"));
-  const sarif = readJson(path.join(tmp, "helix.sarif"));
-  assert.equal(redacted.filesScanned, 2, `expected 2 files scanned, got ${redacted.filesScanned}`);
-  assert.ok(redacted.findings.length >= 1, `expected >=1 finding, got ${redacted.findings.length}: ${JSON.stringify(redacted.findings)}`);
-  assert.equal(sarif.version, "2.1.0");
-  assert.equal(sarif.runs[0].tool.driver.name, "Helix Secrets");
-  assert.equal(sarif.runs[0].results.length, redacted.findings.length);
-  const first = redacted.findings[0];
-  assert.ok(Array.isArray(first.snippet) && first.snippet.length >= 1, "finding carries a diff snippet");
-  const targetLine = first.snippet.find(l => l.target);
-  assert.ok(targetLine && targetLine.n === first.line, "snippet target is the flagged line");
-  assert.ok(targetLine.text.includes("…"), `snippet target line should contain the masked preview, got: ${targetLine.text}`);
-  assert.ok(sarif.runs[0].results[0].locations[0].physicalLocation.region.snippet?.text?.includes("…"), "SARIF region carries masked snippet");
-  for (const r of sarif.runs[0].results) {
-    assert.ok(r.locations[0].physicalLocation.region.startLine >= 1, "SARIF startLine >= 1");
+    test("--help prints usage and writes nothing", () => {
+      const dir = folder(`help-${name}`);
+      const r = run(dir, script, "--help");
+      assert.equal(r.status, 0);
+      assert.match(r.log, /usage:/);
+      assert.deepEqual(fs.readdirSync(dir), []);
+    });
+
+    test("backticks in source and file names cannot break the diff blocks", () => {
+      const repo = folder(`ticks-${name}`, { "a`b.md": `\`\`\`js\nconst k = "${awsKey(11)}";\n\`\`\`\n` });
+      const r = run(repo, script, "--comment", "helix.comment.md");
+      for (const md of [r.summary, r.comment]) {
+        assert.equal(md.match(/```/g).length, 2 * r.report.findings.length);
+        assert.ok(md.includes("`a'b.md:2`"));
+      }
+    });
+
+    test("an unknown preset warns and is reported as balanced", () => {
+      const r = run(folder(`preset-${name}`, { "a.js": "x\n" }), script, "--preset", "nope");
+      assert.equal(r.status, 0);
+      assert.match(r.log, /::warning.*unknown preset 'nope'/);
+      assert.equal(r.report.preset, "balanced");
+      assert.equal(run(folder(`preset-${name}`), script, "--preset=strict").report.preset, "strict");
+    });
   }
-  const rawOutputs = fs.readFileSync(path.join(tmp, "helix.sarif"), "utf8") + fs.readFileSync(path.join(tmp, "helix.redacted.json"), "utf8");
-  assert.ok(!rawOutputs.includes(awsLike) && !rawOutputs.includes(apiSecret), "raw token leaked into outputs");
-  assert.ok(!rawOutputs.includes(longSecret.slice(-80)), "long-token tail leaked into full-model outputs");
-  assert.ok(!redacted.findings.flatMap(f => f.snippet || []).map(l => l.text).join("\n").includes("```"), "snippet backticks neutralized (full)");
-  if (hasOrt) {
-    assert.equal(redacted.scanned.onnx, true, "expected ONNX session loaded (onnxruntime-node installed)");
-  } else {
-    console.log("  skip onnx assertion (onnxruntime-node not installed; run npm ci)");
-  }
-  console.log(`  ok   full scanner: ${redacted.findings.length} finding(s), masked, SARIF valid, onnx=${redacted.scanned.onnx}`);
 
-  // ── Heuristic fallback scanner ──
-  const runHeur = spawnSync(process.execPath, [
-    scanHeuristics, "--preset", "balanced", "--paths", ".",
-    "--format", "sarif", "--output", "heur.sarif",
-    "--redacted-json", "heur.redacted.json", "--summary",
-  ], { cwd: tmp, encoding: "utf8" });
-  assert.equal(runHeur.status, 0, `heuristic scanner exit=${runHeur.status}\n${runHeur.stdout}\n${runHeur.stderr}`);
-  const heur = readJson(path.join(tmp, "heur.redacted.json"));
-  assert.ok(heur.findings.length >= 1, `heuristics: expected >=1 finding, got ${heur.findings.length}`);
-  assert.ok(Array.isArray(heur.findings[0].snippet) && heur.findings[0].snippet.length >= 1, "heuristics finding carries a diff snippet");
-  const heurRaw = fs.readFileSync(path.join(tmp, "heur.sarif"), "utf8") + fs.readFileSync(path.join(tmp, "heur.redacted.json"), "utf8");
-  assert.ok(!heurRaw.includes(awsLike) && !heurRaw.includes(apiSecret), "heuristics raw token leaked");
-  assert.ok(!heurRaw.includes(longSecret.slice(-80)), "heuristics long-token tail leaked (snippet span regression)");
-  assert.ok(!heur.findings.flatMap(f => f.snippet || []).map(l => l.text).join("\n").includes("```"), "snippet backticks neutralized (heuristics)");
-  console.log(`  ok   heuristic fallback: ${heur.findings.length} finding(s), masked`);
+  const scan = path.join(root, "scripts/scan.mjs");
+  const line = (seed) => `const k = "${awsKey(seed)}";\n`;
+  console.log("file selection");
+
+  test("--paths takes files, folders and globs", () => {
+    const repo = folder("paths", { "src/a.js": line(21), "src/deep/b.js": line(22), "src/c.py": line(23), "lib/d.js": line(24), "e.env": line(25) });
+    const pick = (paths) => files(run(repo, scan, "--paths", paths));
+    assert.deepEqual(pick("src/**/*.js"), ["src/a.js", "src/deep/b.js"]);
+    assert.deepEqual(pick("src/*.js"), ["src/a.js"]);
+    assert.deepEqual(pick("*.py"), ["src/c.py"]);
+    assert.deepEqual(pick("lib, e.env"), ["e.env", "lib/d.js"]);
+    assert.deepEqual(pick("missing,lib"), ["lib/d.js"]);
+    fs.rmSync(path.join(repo, "helix.redacted.json"));
+    const none = run(repo, scan, "--paths", "missing/**");
+    assert.equal(none.status, 2, "a path that matches nothing must not pass as clean");
+    assert.equal(none.report, "");
+  });
+
+  test("a consumer repository: Git-ignored files, the scanner checkout and old reports are left out", () => {
+    const repo = folder("consumer", {
+      ".gitignore": "node_modules/\n", "src/a.js": line(31), "dist/b.js": line(32), "inference/c.js": line(33), "my dir/d é.js": line(34),
+      "node_modules/x/index.js": line(35), "helix.sarif": line(36),
+    });
+    assert.equal(spawnSync("git", ["init", "-q"], { cwd: repo }).status, 0);
+    fs.cpSync(root, path.join(repo, ".helix-secrets"), { recursive: true, filter: (f) => !/[\\/]\.git$/.test(f) && !f.includes("node_modules") });
+    fs.symlinkSync(path.join(root, "node_modules"), path.join(repo, ".helix-secrets/node_modules"));
+    const r = run(repo, path.join(repo, ".helix-secrets/scripts/scan.mjs"));
+    assert.deepEqual(files(r), ["dist/b.js", "inference/c.js", "my dir/d é.js", "src/a.js"]);
+    const uris = JSON.parse(fs.readFileSync(path.join(repo, "helix.sarif"), "utf8")).runs[0].results.map((x) => x.locations[0].physicalLocation.artifactLocation.uri);
+    assert.ok(uris.includes("my%20dir/d%20%C3%A9.js"));
+  });
+
+  test("the repository's own config can exclude files, and the report says so", () => {
+    const repo = folder("config", { "a.js": line(41), "fixtures/b.js": line(42), "config/helix.config.json": '{"scan":{"exclude_globs":["fixtures/**"]}}' });
+    const r = run(repo, scan);
+    assert.deepEqual(files(r), ["a.js"]);
+    assert.equal(r.report.stats.excludedByConfig, 1);
+    assert.match(r.summary, /1 excluded by this repository's config/);
+  });
+
+  test("without the model the scan fails instead of guessing", () => {
+    const copy = folder("no-model");
+    for (const d of ["scripts", "inference", "model", "package.json"]) fs.cpSync(path.join(root, d), path.join(copy, d), { recursive: true });
+    const r = run(folder("no-model-repo", { "a.js": line(51) }), path.join(copy, "scripts/scan.mjs"));
+    assert.equal(r.status, 2);
+    assert.match(r.log, /::error.*nothing was scanned/);
+    assert.equal(r.report, "");
+  });
 
   console.log("\nsmoke test passed");
 } finally {

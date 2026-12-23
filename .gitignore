@@ -4,5 +4,6 @@ node_modules/
 # Helix Secrets scan outputs
 helix.sarif
 helix.redacted.json
+helix.comment.md
 # Scanner checkout used by the workflows at runtime
 .helix-secrets/

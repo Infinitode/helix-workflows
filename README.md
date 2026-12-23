@@ -6,7 +6,7 @@ Zero-config by default. Masked findings only — secrets never leave the runner.
 
 - Model: **Helix Secrets 1.0.0** — 50 features, 108 provider formats, 3 presets (`balanced` default)
 - Output: SARIF → Code Scanning, redacted JSON artifact, optional PR comment
-- Scope: working tree / PR diff — no history rewrite. Advisory-only: no findings ≠ clean.
+- Scope: every file in the working tree (on a pull request too, not only the changed lines); Git history is not scanned. Advisory-only: no findings ≠ clean.
 
 ---
 
@@ -37,11 +37,13 @@ jobs:
 Commit. Done — it runs on every push to `main`/`master` and every pull request.
 
 **How it works:** a reusable workflow executes with the *caller's* checkout, so
-`helix-secrets-reusable.yml` resolves its own repo/ref (from `GITHUB_WORKFLOW_REF`
-— the exact ref you pinned) and checks this central repo out into
-`.helix-secrets/` next to your code, then runs the scanner against your working
-tree. Nothing from this repo needs to be vendored into yours, and pinning
-`@v1` or a SHA pins the scanner version too. Full guide: [`docs/workflow-guide.md`](docs/workflow-guide.md).
+`helix-secrets-reusable.yml` checks this central repo out into `.helix-secrets/`
+next to your code, at exactly the commit the workflow file came from, then runs
+the scanner against your working tree. Nothing from this repo needs to be
+vendored into yours, and pinning `@v1` or a SHA pins the scanner version too.
+Full guide: [`docs/workflow-guide.md`](docs/workflow-guide.md).
+
+**Same results as the experiment:** the scanner uses the same model, rules, preprocessor, scorer and file limits as the [Helix Secrets workbench](https://infinitode.netlify.app/experiments/helix-secrets/), and `npm test` compares its findings with ones recorded from the workbench itself.
 
 Alternatives:
 
@@ -51,12 +53,12 @@ Alternatives:
 ## What it does
 
 1. Checks out your repo, plus this central repo into `.helix-secrets/` (excluded from the scan)
-2. Installs `onnxruntime-node` (`npm ci` from the locked scanner checkout, with a heuristic-proxy fallback if install fails) and runs `scripts/scan.mjs` — file enumeration → reference preprocessor (108 formats, evasion normalizers) → ONNX 50-feature scoring → banding
+2. Installs `onnxruntime-node` (`npm ci` from the locked scanner checkout; if that fails the job fails, because without the model there is no result) and runs `scripts/scan.mjs` — file enumeration → reference preprocessor (108 formats, evasion normalizers) → ONNX 50-feature scoring → banding
 3. Uploads `helix.sarif` to **Code Scanning** (Security → Code scanning alerts)
 4. Uploads `helix.redacted.json` + SARIF as a workflow artifact (14 days)
 5. Comments a masked summary on PRs (idempotent, never posts secrets) with line-by-line diff snippets showing exactly where each finding is (`-` marks the flagged line, ±2 context lines, secret values masked in place)
 
-All values are redacted to `first4…last2 (len)` — the action never logs raw candidates, including inside diff snippets.
+Values of 16 characters or more are shown as `first4…last2 (len N)`, shorter ones only as `*** (len N)`. Snippets also mask random-looking tokens and quoted passwords that were not flagged.
 
 ## Demo
 
@@ -84,9 +86,10 @@ jobs:
 
 **2. Open a pull request that touches a secret.** The bot comments a masked, line-by-line diff so you can jump straight to the offending line:
 
-> ### Helix Secrets — Advisory Triage (preset: **balanced**)
+> ### Helix Secrets — 1 finding (1 High, 0 Review)
 >
-> **1** findings — **1 High**, **0 Review** — across **48** files.
+> Preset **balanced** (Review ≥ 0.32, High ≥ 0.7) · **48** files scanned
+>
 > **1 High — prioritize review before merge.**
 >
 > #### `src/config.js:6` — High · SENSITIVE_ASSIGNMENT_CONTEXT · score 0.993
@@ -99,7 +102,7 @@ jobs:
 >   8 export function buildClient() {
 > ```
 >
-> Advisory only, masked, no findings ≠ clean. Secret values are masked in snippets above (`- ` = flagged line). Details: Code scanning alerts / `helix-secrets-redacted` artifact. [Workbench](https://infinitode.netlify.app/experiments/helix-secrets/)
+> Advisory only: no findings does not mean clean. Values are masked; `-` marks the flagged line. Same model and rules as the [workbench](https://infinitode.netlify.app/experiments/helix-secrets/).
 
 **3. Fix it and re-push.** Rotate the flagged secret (removing it from the file isn't enough if it was ever committed), replace it with an env var/secret store, and push again — the comment updates in place. The PR comment shows the first 10 findings; the job summary shows the first 25 with diffs; Code Scanning alerts and the `helix-secrets-redacted` artifact contain every finding. More variants: [`examples/`](examples/).
 
@@ -121,7 +124,7 @@ Set `fail_on_high: true` to fail the check when High findings exist — then wir
 
 ## Local reproduction & model access
 
-The model is in this repo: `model/model.onnx` (frozen 1.0.0, opset 15) with `model/config.json` (presets — source of truth) and `model/rules.json`. The Actions scanner loads it locally in the runner via `onnxruntime-node` (pinned in `package.json`/`package-lock.json`) — **no sign-in and no model download at scan time**. If the ONNX runtime can't be installed/loaded, the scanner falls back to a heuristic proxy (and `scripts/scan-heuristics.mjs` is available as a zero-dependency standalone heuristic scanner).
+The model is in this repo: `model/model.onnx` (frozen 1.0.0, opset 15) with `model/config.json` (presets — source of truth) and `model/rules.json`. The Actions scanner loads it locally in the runner via `onnxruntime-node` (pinned in `package.json`/`package-lock.json`) — **no sign-in and no model download at scan time**. If the ONNX runtime or the model can't be loaded, the scan stops with exit code 2. `scripts/scan-heuristics.mjs` is a separate quick local scan that needs no npm packages; it does not use the model, so its findings differ.
 
 The same canonical model also runs in the interactive workbench — **https://infinitode.netlify.app/experiments/helix-secrets/** (page is public; the browser model loads after a free Infinitode sign-in, and scoring happens locally in your browser).
 
@@ -132,7 +135,7 @@ npm ci            # installs onnxruntime-node from the lockfile
 node scripts/scan.mjs --preset balanced --summary
 # SARIF + redacted JSON:
 node scripts/scan.mjs --preset strict --format sarif --output helix.sarif --redacted-json helix.redacted.json
-npm test          # scorer parity (37 cases) + smoke test (full model + heuristics fallback)
+npm test          # scorer vectors, parity with the experiment, behaviour of both scanners
 ```
 
 Compare any Code Scanning alert with the workbench — same bands, same reason codes.
@@ -143,20 +146,26 @@ Every run structurally validates `helix.sarif` in-workflow (`Validate SARIF` ste
 
 ## Configuration
 
-Preset thresholds live in `model/config.json` (source of truth, frozen 1.0.0). `config/helix.config.json` holds scan excludes (`node_modules`, `dist`, vendor, lockfiles, `.helix-secrets/`, and `inference/` — the scanner's own reference implementation, excluded so central-repo self-scans don't flag its regex literals), plus band/reason-code metadata mirrored for the heuristic fallback. In the reusable workflow, callers can override scan scope with `with.paths`; a caller-provided `./config/helix.config.json` takes precedence over the central one (the scanner's own checkout is always excluded). See [`docs/workflow-guide.md`](docs/workflow-guide.md).
+Preset thresholds live in `model/config.json` (source of truth, frozen 1.0.0).
+
+Like the experiment, the scanner reads every text file up to 2 MiB in the repository, including `dist/`, `vendor/`, minified files and lockfiles if they are committed. Files that Git ignores, the scanner's own checkout and its reports are left out. To narrow that:
+
+- `with.paths` — comma-separated files, folders or globs, for example `src/**/*.js,config`. A selection that matches nothing fails the job.
+- `config/helix.config.json` in **your** repository — `{ "scan": { "exclude_globs": ["fixtures/**", "**/*.map"] } }`. The report states how many files this left out.
 
 ## Repo layout
 
 ```
 .github/workflows/helix-secrets-reusable.yml   # central reusable workflow (reference this)
 .github/workflows/helix-secrets.yml            # drop-in workflow (copy this file)
-scripts/scan.mjs                               # full-model scanner (ONNX, heuristic-proxy fallback)
-scripts/scan-heuristics.mjs                    # standalone heuristic scanner (zero dependencies)
+scripts/scan.mjs                               # full-model scanner (what the workflows run)
+scripts/scan-heuristics.mjs                    # quick local scan without the model (no npm packages)
+scripts/lib.mjs                                # shared: options, file selection, masking, outputs
 model/                                         # model.onnx + config.json (presets) + rules.json
 inference/                                     # reference preprocessor (50 features) + scorer/banding
-config/helix.config.json                       # scan excludes, bands, reason codes (heuristic mirror)
+config/helix.config.json                       # reference: bands, reason codes; excludes for this repo (none)
 package.json / package-lock.json               # onnxruntime-node 1.22.0 (pinned, npm ci in workflows)
-tests/                                         # scorer parity + smoke tests (npm test)
+tests/                                         # npm test, incl. findings recorded from the experiment
 examples/                                      # consumer caller workflows
 docs/workflow-guide.md                         # hosting, inputs, gating, troubleshooting
 ```

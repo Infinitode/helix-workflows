@@ -17,17 +17,11 @@
     "High": { "min_score": 0.7, "action": "Immediate triage" }
   },
   "scan": {
-    "exclude_globs": [
-      "node_modules/**", ".git/**", "dist/**", "build/**", ".next/**", ".nuxt/**",
-      "vendor/**", "coverage/**", "*.min.js", "*.min.css", "**/*.map",
-      "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "helix.sarif", "helix.redacted.json",
-      ".helix-secrets/**", "helix-secrets-workflow/**",
-      "inference/**"
-    ],
-    "max_file_bytes": 1048576,
+    "exclude_globs": [],
+    "max_file_bytes": 2097152,
     "binary_skip": true
   },
-  "redaction_policy": "Mask values to first 4 + last 2 + length; PEM headers redacted; reveal only on explicit local toggle.",
+  "redaction_policy": "Values of 16 characters or more show first 4 + last 2 + length; shorter values show only their length.",
   "reason_codes": [
     "PEM_PRIVATE_KEY_HEADER",
     "PROVIDER_TOKEN_SIGNATURE",
