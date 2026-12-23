@@ -20,7 +20,7 @@ permissions:
   pull-requests: write   # PR comment
 jobs:
   helix:
-    uses: Infinitode/helix-workflows/.github/workflows/helix-secrets-reusable.yml@main
+    uses: Infinitode/helix-workflows/.github/workflows/helix-secrets-reusable.yml@v1
     with:
       preset: ${{ inputs.preset || 'balanced' }}
       fail_on_high: true

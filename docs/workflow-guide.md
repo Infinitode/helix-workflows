@@ -45,7 +45,7 @@ jobs:
       actions: read            # codeql-action status reporting
       security-events: write   # SARIF → Code Scanning
       pull-requests: write     # PR comment
-    uses: Infinitode/helix-workflows/.github/workflows/helix-secrets-reusable.yml@main
+    uses: Infinitode/helix-workflows/.github/workflows/helix-secrets-reusable.yml@v1
     with:
       preset: balanced     # strict | balanced | sensitive
     secrets: inherit
@@ -85,7 +85,7 @@ suffices) or when the token's access already includes it.
 > pass a PAT that can read your fork:
 >
 > ```yaml
->     uses: Infinitode/helix-workflows/.github/workflows/helix-secrets-reusable.yml@main
+>     uses: Infinitode/helix-workflows/.github/workflows/helix-secrets-reusable.yml@v1
 >     secrets:
 >       token: ${{ secrets.HELIX_WORKFLOWS_TOKEN }}
 > ```

@@ -17,7 +17,7 @@ permissions:
   pull-requests: write   # unused here, but the run cannot start without it
 jobs:
   helix:
-    uses: Infinitode/helix-workflows/.github/workflows/helix-secrets-reusable.yml@main
+    uses: Infinitode/helix-workflows/.github/workflows/helix-secrets-reusable.yml@v1
     with:
       preset: ${{ inputs.preset || 'sensitive' }}
       upload_sarif: true
