@@ -145,8 +145,17 @@ the `uses:` reference and the `GITHUB_WORKFLOW_REF` self-detection depend on it.
 - **No SARIF in Code Scanning**: ensure `security-events: write` is not blocked
   by org policy; check workflow logs for `[helix] SARIF → helix.sarif`.
 - **Scanner checkout fails (404 / auth)**: the central repo must be reachable
-  with the caller's token. If `helix-workflows` is private (your fork), pass a
-  PAT via `secrets: { token: ... }` in the caller, or set `helix_repo`.
+  with the caller's token. While `helix-workflows` is private, pass a PAT via
+  `secrets: { token: ... }` in the caller (see the `token` note above).
+- **SARIF upload fails on a private repo**: Code Scanning SARIF upload on
+  private repos requires GitHub Advanced Security (GHAS) — without it the
+  upload step fails with "Advanced Security must be enabled". By default the
+  job stays green (the step failure/annotation is still visible) and the
+  redacted JSON/SARIF artifacts are uploaded; set `sarif_required: true` to
+  make the upload fatal, or `upload_sarif: false` to skip it. Also ensure the
+  caller grants `actions: read` (the CodeQL action reports status via the
+  workflow-run API; without it the upload fails with "Resource not accessible
+  by integration").
 - **PR comment missing**: needs `pull-requests: write` and `comment_pr: true`;
   fork PRs use restricted tokens — SARIF still uploads.
 - **Too noisy / too quiet**: switch presets — `strict` suppresses, `sensitive`
