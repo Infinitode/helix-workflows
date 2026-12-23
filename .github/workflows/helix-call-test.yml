@@ -1,7 +1,7 @@
 name: TEMP caller without secrets (will be removed)
 on:
   pull_request:
-    paths: ["**.js", "**.ts", "**.py", "**.json"]
+    paths: ["**.yml"]
     types: [opened, synchronize]
 jobs:
   call-helix:
