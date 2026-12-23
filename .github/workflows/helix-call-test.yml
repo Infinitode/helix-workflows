@@ -16,4 +16,3 @@ jobs:
       pull-requests: write
       security-events: write
       actions: read
-jobs2: {}
