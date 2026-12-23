@@ -22,6 +22,17 @@ function flag(name, def="") {
 }
 function hasFlag(name){ return args.includes(`--${name}`); }
 
+if (hasFlag("help") || args.includes("-h")) {
+  console.log([
+    "Helix Secrets heuristic scanner (zero dependencies) — usage:",
+    `  node ${path.basename(process.argv[1] || "scan-heuristics.mjs")} [--preset balanced|strict|sensitive] [--paths <dir|file|glob,...>]`,
+    "                                 [--format sarif|both|summary] [--output <file>] [--redacted-json <file>] [--summary]",
+    "Defaults: preset=balanced, paths=. (whole repo), format=both. Outputs are always masked.",
+    "Full ONNX model scanner: scripts/scan.mjs.",
+  ].join("\n"));
+  process.exit(0);
+}
+
 const preset = (flag("preset", process.env.HELIX_PRESET || "balanced") || "balanced").toLowerCase();
 const pathsArg = flag("paths", ".");
 const outSarif = flag("output", flag("o", "helix.sarif"));
@@ -36,6 +47,7 @@ const PRESETS = {
   balanced:  { review: 0.32, high: 0.70, label: "balanced" },
   sensitive: { review: 0.28, high: 0.70, label: "sensitive" },
 };
+if (!PRESETS[preset]) console.warn(`[helix] unknown preset '${preset}' — using balanced`);
 const T = PRESETS[preset] || PRESETS.balanced;
 
 // ── Config + excludes ──
@@ -162,6 +174,7 @@ function buildSnippet(lines, li, start, value, preview){
     let text = lines[idx];
     if (idx === li) text = text.slice(0, start) + preview + text.slice(start + value.length);
     else if (value) text = text.split(value).join(preview);
+    text = text.replace(/`/g, "'"); // keep markdown fences in summaries/comments intact
     if (text.length > 220) text = text.slice(0, 217) + "…";
     out.push({ n: idx + 1, text, target: idx === li });
   }
@@ -212,7 +225,7 @@ for (const f of files){
       pat.re.lastIndex = 0;
       let m;
       while ((m = pat.re.exec(line)) !== null){
-        const value = m[0].slice(0, 500);
+        const value = m[0]; // full match: snippet spans/masking must cover the whole match, not a truncated copy
         allMatches.push({ value, preview: maskValue(value) });
         const sc = scoreMatch({ ...pat, value }, line, f.rel);
         const band = bandFor(sc);

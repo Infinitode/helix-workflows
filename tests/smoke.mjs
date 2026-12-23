@@ -25,6 +25,7 @@ function genToken(prefix, alphabet, len, seed) {
 }
 const awsLike = genToken("AKIA", "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", 16, 1234567);
 const apiSecret = genToken("", "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", 32, 987654321);
+const longSecret = genToken("", "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", 600, 555777);
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "helix-smoke-"));
 function readJson(p) { return JSON.parse(fs.readFileSync(p, "utf8")); }
@@ -35,6 +36,8 @@ try {
     `const awsKey = "${awsLike}";`,
     `const api_key = "${apiSecret}";`,
     `const greeting = "hello world";`,
+    "const md = '" + "`".repeat(3) + "js';",
+    `const api_key = "${longSecret}";`,
     ``,
   ].join("\n"));
   fs.writeFileSync(path.join(tmp, "src/clean.js"), `export const answer = 42;\n`);
@@ -67,6 +70,8 @@ try {
   }
   const rawOutputs = fs.readFileSync(path.join(tmp, "helix.sarif"), "utf8") + fs.readFileSync(path.join(tmp, "helix.redacted.json"), "utf8");
   assert.ok(!rawOutputs.includes(awsLike) && !rawOutputs.includes(apiSecret), "raw token leaked into outputs");
+  assert.ok(!rawOutputs.includes(longSecret.slice(-80)), "long-token tail leaked into full-model outputs");
+  assert.ok(!redacted.findings.flatMap(f => f.snippet || []).map(l => l.text).join("\n").includes("```"), "snippet backticks neutralized (full)");
   if (hasOrt) {
     assert.equal(redacted.scanned.onnx, true, "expected ONNX session loaded (onnxruntime-node installed)");
   } else {
@@ -86,6 +91,8 @@ try {
   assert.ok(Array.isArray(heur.findings[0].snippet) && heur.findings[0].snippet.length >= 1, "heuristics finding carries a diff snippet");
   const heurRaw = fs.readFileSync(path.join(tmp, "heur.sarif"), "utf8") + fs.readFileSync(path.join(tmp, "heur.redacted.json"), "utf8");
   assert.ok(!heurRaw.includes(awsLike) && !heurRaw.includes(apiSecret), "heuristics raw token leaked");
+  assert.ok(!heurRaw.includes(longSecret.slice(-80)), "heuristics long-token tail leaked (snippet span regression)");
+  assert.ok(!heur.findings.flatMap(f => f.snippet || []).map(l => l.text).join("\n").includes("```"), "snippet backticks neutralized (heuristics)");
   console.log(`  ok   heuristic fallback: ${heur.findings.length} finding(s), masked`);
 
   console.log("\nsmoke test passed");

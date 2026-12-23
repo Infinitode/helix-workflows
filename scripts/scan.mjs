@@ -28,6 +28,17 @@ function flag(name, def = "") {
 }
 function hasFlag(name) { return args.includes(`--${name}`); }
 
+if (hasFlag("help") || args.includes("-h")) {
+  console.log([
+    "Helix Secrets scanner (full ONNX model) — usage:",
+    `  node ${path.basename(process.argv[1] || "scan.mjs")} [--preset balanced|strict|sensitive] [--paths <dir|file|glob,...>]`,
+    "                                 [--format sarif|both|summary] [--output <file>] [--redacted-json <file>] [--summary]",
+    "Defaults: preset=balanced, paths=. (whole repo), format=both. Outputs are always masked.",
+    "Heuristic-only fallback: scripts/scan-heuristics.mjs (zero dependencies).",
+  ].join("\n"));
+  process.exit(0);
+}
+
 const presetArg = (flag("preset", process.env.HELIX_PRESET || "balanced") || "balanced").toLowerCase();
 const pathsArg = flag("paths", ".");
 const outSarif = flag("output", flag("o", "helix.sarif"));
@@ -46,6 +57,7 @@ const PRESETS = {
   balanced:  { review: modelConfig.presets?.balanced?.review_threshold ?? 0.32,  high: modelConfig.presets?.balanced?.high_threshold ?? 0.70 },
   sensitive: { review: modelConfig.presets?.sensitive?.review_threshold ?? 0.28, high: modelConfig.presets?.sensitive?.high_threshold ?? 0.70 },
 };
+if (!PRESETS[presetArg]) console.warn(`[helix] unknown preset '${presetArg}' — using balanced`);
 const T = PRESETS[presetArg] || PRESETS.balanced;
 const modelVersion = modelConfig.version || "1.0.0";
 
@@ -185,6 +197,7 @@ function buildSnippet(content, lineStarts, targetLineIdx, allCands) {
       const e = Math.min(c.end, le) - ls;
       if (e > s) text = text.slice(0, s) + maskValue(c.value) + text.slice(e);
     }
+    text = text.replace(/`/g, "'"); // keep markdown fences in summaries/comments intact
     if (text.length > 220) text = text.slice(0, 217) + "…";
     out.push({ n: idx + 1, text, target: idx === targetLineIdx });
   }
