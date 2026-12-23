@@ -63,6 +63,7 @@ host a fork).
 | `paths` | string | `.` | Glob to limit scope (e.g. `src/**`) |
 | `fail_on_high` | boolean | `false` | Fail job if High findings exist |
 | `upload_sarif` | boolean | `true` | Upload SARIF to Code Scanning |
+| `sarif_required` | boolean | `false` | Fail job if SARIF upload fails (default tolerates it, e.g. private repos without GHAS) |
 | `comment_pr` | boolean | `true` | Post masked PR comment |
 | `helix_repo` | string | auto-detected | Override central scanner repo (forks/renames) |
 | `helix_ref` | string | caller's pinned ref | Override central scanner ref |
