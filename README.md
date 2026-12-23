@@ -41,7 +41,7 @@ Commit. Done — it runs on every push to `main`/`master` and every pull request
 next to your code, at exactly the commit the workflow file came from, then runs
 the scanner against your working tree. Nothing from this repo needs to be
 vendored into yours, and pinning `@v1` or a SHA pins the scanner version too.
-Full guide: [`docs/workflow-guide.md`](docs/workflow-guide.md).
+Full guide: [`docs/workflow-guide.md`](docs/workflow-guide.md) — also published as the [Infinitode documentation on GitBook](https://infinitode-docs.gitbook.io/documentation/ai-documentation).
 
 **Same results as the experiment:** the scanner uses the same model, rules, preprocessor, scorer and file limits as the [Helix Secrets workbench](https://infinitode.netlify.app/experiments/helix-secrets/), and `npm test` compares its findings with ones recorded from the workbench itself.
 

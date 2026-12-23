@@ -4,6 +4,8 @@ This repo (`Infinitode/helix-workflows`) hosts Helix Secrets centrally. Consumer
 repos reference the reusable workflow — no workflow or scanner files need to be
 copied into consumer repos.
 
+Published documentation: [Infinitode Docs on GitBook](https://infinitode-docs.gitbook.io/documentation/ai-documentation).
+
 ## How the reusable workflow finds the scanner
 
 A GitHub reusable workflow runs with the **caller's** checkout, not the
