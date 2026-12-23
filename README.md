@@ -28,7 +28,7 @@ jobs:
       actions: read            # codeql-action status reporting
       security-events: write   # SARIF → Code Scanning
       pull-requests: write     # PR comment
-    uses: Infinitode/helix-workflows/.github/workflows/helix-secrets-reusable.yml@main
+    uses: Infinitode/helix-workflows/.github/workflows/helix-secrets-reusable.yml@v1
     with:
       preset: balanced
     secrets: inherit
@@ -78,7 +78,7 @@ jobs:
       actions: read            # codeql-action status reporting
       security-events: write   # SARIF → Code Scanning
       pull-requests: write     # PR comment
-    uses: Infinitode/helix-workflows/.github/workflows/helix-secrets-reusable.yml@main
+    uses: Infinitode/helix-workflows/.github/workflows/helix-secrets-reusable.yml@v1
     with:
       preset: balanced
     secrets: inherit
