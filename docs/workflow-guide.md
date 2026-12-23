@@ -72,9 +72,10 @@ Secret: `token` (optional) — a PAT used to check out the scanner repo and as
 `GITHUB_TOKEN`. Unneeded when the scanner repo is public (the caller token
 suffices) or when the token's access already includes it.
 
-> **This repo is currently private.** The caller `GITHUB_TOKEN` is scoped to
-> the caller repo, so consumers outside Infinitode / without access to
-> `Infinitode/helix-workflows` must pass a PAT that can read it:
+> **This repo is public**, so the default caller `GITHUB_TOKEN` can check it
+> out — the one-liner needs no PAT. Only if you fork `helix-workflows` as a
+> *private* repo (or your org restricts cross-repo checkout) must consumers
+> pass a PAT that can read your fork:
 >
 > ```yaml
 >     uses: Infinitode/helix-workflows/.github/workflows/helix-secrets-reusable.yml@main
@@ -82,9 +83,9 @@ suffices) or when the token's access already includes it.
 >       token: ${{ secrets.HELIX_WORKFLOWS_TOKEN }}
 > ```
 >
-> (store a PAT under the consumer secret name `HELIX_WORKFLOWS_TOKEN`), or
-> make `helix-workflows` public for the zero-config one-liner. The drop-in
-> workflow accepts the same secret name.
+> (store a PAT under the consumer secret name `HELIX_WORKFLOWS_TOKEN` and
+> point `helix_repo` at your fork). The drop-in workflow accepts the same
+> secret name.
 
 ## Permissions
 
@@ -122,16 +123,63 @@ To block merges on High findings:
   the central `config/helix.config.json` (`scan.exclude_globs` etc.). The
   scanner's own checkout (`.helix-secrets/`) is always excluded regardless.
 
+## Model access
+
+There are two ways to use Helix Secrets, and they need different access:
+
+- **GitHub Actions (this repo): no model download, no sign-in.** The scanner
+  in `scripts/scan.mjs` is a standalone, zero-dependency implementation of the
+  Helix Secrets 1.0.0 spec — same presets, thresholds, bands, and reason codes
+  as `config/helix.config.json`. It runs entirely inside the Actions runner;
+  nothing is fetched from Infinitode at scan time and your source never leaves
+  the runner. (The `onnx_file` / `rules_file` entries in the config name the
+  upstream model's artifacts; `scan.mjs` does not load them at runtime.)
+- **Interactive workbench (canonical 50-feature model):**
+  <https://infinitode.netlify.app/experiments/helix-secrets/> — the page and
+  scanner UI are public, but the model, rules, and inference runtime load
+  only after a free Infinitode sign-in is confirmed (included in every plan,
+  including Free). Scoring then runs locally in your browser tab.
+
+No GitHub token beyond the defaults in the examples is needed for either path.
+
 ## Reproducing locally
 
 ```bash
 node scripts/scan.mjs --preset balanced --summary
 ```
 
-( from a checkout of this repo, or `.helix-secrets/scripts/scan.mjs` inside a
-consumer Actions workspace.) Compare SARIF findings with the workbench at
-`https://infinitode.netlify.app/experiments/helix-secrets/` — same bands and
-reason codes.
+(from a checkout of this repo, or `.helix-secrets/scripts/scan.mjs` inside a
+consumer Actions workspace.) Compare SARIF findings with the workbench —
+same bands and reason codes.
+
+## Verifying SARIF works
+
+SARIF is checked at three levels; all three should pass on a normal run:
+
+1. **Structural validation (in-workflow):** both workflows run a
+   `Validate SARIF` step right after the scan. It parses `helix.sarif` and
+   asserts SARIF 2.1.0 shape — tool driver `Helix Secrets`, at least one rule,
+   and every result carrying `ruleId`, a message, and a location with
+   line ≥ 1. A failure here is a scanner bug and fails the job.
+2. **Upload acceptance:** the `Upload SARIF` step (`github/codeql-action`)
+   must go green — that means the Code Scanning endpoint accepted the file.
+   On a **public** repo this needs no Advanced Security licence. On a
+   **private** repo it requires GHAS (see Troubleshooting); the step is
+   non-fatal by default (`sarif_required`) so artifacts still land.
+3. **Alerts:** after the code reaches the default branch, open
+   **Security → Code scanning alerts** in the consumer repo (alerts are
+   filed under category `helix-secrets`), or check via the API:
+   `gh api repos/OWNER/REPO/code-scanning/alerts`. On PRs, results also
+   appear in the PR's Code Scanning check. Zero findings uploads fine and
+   simply produces no alerts — that is expected, not a failure.
+
+Locally you can run the same structural check by generating SARIF and
+validating it parses with the expected tool/results shape, e.g.:
+
+```bash
+node scripts/scan.mjs --format sarif --output helix.sarif --redacted-json helix.redacted.json --summary
+node -e "const s=require('./helix.sarif'); console.log(s.runs[0].tool.driver.name, s.runs[0].results.length + ' result(s)')"
+```
 
 ## Updating the scanner
 
@@ -142,14 +190,18 @@ the `uses:` reference and the `GITHUB_WORKFLOW_REF` self-detection depend on it.
 
 ## Troubleshooting
 
-- **No SARIF in Code Scanning**: ensure `security-events: write` is not blocked
-  by org policy; check workflow logs for `[helix] SARIF → helix.sarif`.
+- **No SARIF in Code Scanning**: work through "Verifying SARIF works" above.
+  First ensure `security-events: write` (and `actions: read`) are granted and
+  not blocked by org policy; check workflow logs for `[helix] SARIF valid`
+  and `[helix] SARIF → helix.sarif`.
 - **Scanner checkout fails (404 / auth)**: the central repo must be reachable
-  with the caller's token. While `helix-workflows` is private, pass a PAT via
-  `secrets: { token: ... }` in the caller (see the `token` note above).
+  with the caller's token. This repo is public, so this only bites with a
+  private fork — then pass a PAT via `secrets: { token: ... }` in the caller
+  (see the `token` note above).
 - **SARIF upload fails on a private repo**: Code Scanning SARIF upload on
-  private repos requires GitHub Advanced Security (GHAS) — without it the
-  upload step fails with "Advanced Security must be enabled". By default the
+  *private* repos requires GitHub Advanced Security (GHAS) — public repos
+  upload without a licence. Without GHAS the upload step fails with
+  "Advanced Security must be enabled". By default the
   job stays green (the step failure/annotation is still visible) and the
   redacted JSON/SARIF artifacts are uploaded; set `sarif_required: true` to
   make the upload fatal, or `upload_sarif: false` to skip it. Also ensure the

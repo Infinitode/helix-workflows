@@ -74,11 +74,11 @@ Set `fail_on_high: true` to fail the check when High findings exist — then wir
 
 > Helix is advisory. Gating is opt-in and should always be paired with human review.
 
-## Local reproduction
+## Local reproduction & model access
 
-Open the interactive workbench (no tokens needed): **https://infinitode.netlify.app/experiments/helix-secrets/**
+The canonical 50-feature model runs in the interactive workbench — **https://infinitode.netlify.app/experiments/helix-secrets/** (page is public; the model loads after a free Infinitode sign-in, and scoring happens locally in your browser).
 
-Or run the scanner locally (zero dependencies, Node ≥ 18):
+The GitHub Actions scanner in this repo needs **no sign-in and no model download**: `scripts/scan.mjs` is a standalone implementation of the same spec (presets, thresholds, bands, reason codes in `config/helix.config.json`). Run it locally (zero dependencies, Node ≥ 18):
 
 ```bash
 node scripts/scan.mjs --preset balanced --summary
@@ -87,6 +87,10 @@ node scripts/scan.mjs --preset strict --format sarif --output helix.sarif --reda
 ```
 
 Compare any Code Scanning alert with the workbench — same bands, same reason codes.
+
+## Verifying SARIF
+
+Every run structurally validates `helix.sarif` in-workflow (`Validate SARIF` step), then uploads it (category `helix-secrets`) — on public repos no Advanced Security licence is needed; on private repos GHAS is required and the step is non-fatal by default (`sarif_required`). After merge to a default branch, findings appear under **Security → Code scanning alerts**. Details: [`docs/workflow-guide.md`](docs/workflow-guide.md#verifying-sarif-works).
 
 ## Configuration
 
@@ -107,7 +111,7 @@ docs/workflow-guide.md                         # hosting, inputs, gating, troubl
 
 - Scanner runs entirely in the GitHub Actions runner — **no source upload to Infinitode**.
 - SARIF and artifacts contain only masked previews; raw values are never emitted.
-- **Access:** this repo is currently **private**. Consumers inside Infinitode with repo access can use the one-liner as-is (org token settings permitting). Consumer repos elsewhere — or anyone without access to this repo — must either have this repo made public, or pass a PAT with access to it as the reusable workflow's `token` secret (see [`docs/workflow-guide.md`](docs/workflow-guide.md)).
+- **Access:** this repo is **public**, so any consumer repo can reference the reusable workflow with its default `GITHUB_TOKEN` — no PAT or extra setup. (Only a privately forked copy would need the reusable workflow's `token` secret; see [`docs/workflow-guide.md`](docs/workflow-guide.md).)
 - SARIF is advisory — treat as triage, not ground truth.
 
 ---
