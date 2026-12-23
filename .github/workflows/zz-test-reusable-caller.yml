@@ -1,0 +1,21 @@
+# TEMPORARY end-to-end test of the reusable workflow — REMOVE BEFORE MERGE.
+# Calls helix-secrets-reusable.yml from this same repo at this branch and
+# verifies the central-checkout + scan + SARIF path works in a real runner.
+# helix_ref is passed explicitly because the same-repo test would otherwise
+# trip the caller's workflow_ref guard in the reusable workflow.
+name: ZZ Test Reusable Caller (temporary)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  helix:
+    permissions:
+      contents: read
+      security-events: write
+      pull-requests: write
+    uses: Infinitode/helix-workflows/.github/workflows/helix-secrets-reusable.yml@arena/b591746b-helix-workflows
+    with:
+      preset: balanced
+      helix_ref: arena/b591746b-helix-workflows
+    secrets: inherit
