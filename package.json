@@ -1,15 +1,22 @@
 {
   "name": "helix-secrets-workflow",
   "version": "1.0.0",
-  "description": "Helix Secrets 1.0.0 — prebuilt GitHub Actions advisory secret triage (reusable + drop-in workflows)",
+  "description": "Helix Secrets 1.0.0 — reusable GitHub Actions workflow with full ONNX model runtime (heuristic fallback included)",
   "private": true,
   "type": "module",
   "bin": {
     "helix-secrets": "scripts/scan.mjs"
   },
   "scripts": {
-    "scan": "node scripts/scan.mjs --summary",
-    "scan:sarif": "node scripts/scan.mjs --format sarif --output helix.sarif --redacted-json helix.redacted.json"
+    "scan": "node scripts/scan.mjs --preset balanced --summary",
+    "scan:sarif": "node scripts/scan.mjs --preset balanced --format sarif --output helix.sarif --redacted-json helix.redacted.json --summary",
+    "scan:strict": "node scripts/scan.mjs --preset strict --summary",
+    "scan:sensitive": "node scripts/scan.mjs --preset sensitive --summary",
+    "scan:heuristics": "node scripts/scan-heuristics.mjs --preset balanced --summary",
+    "test": "node tests/scorer-parity.mjs && node tests/smoke.mjs"
+  },
+  "dependencies": {
+    "onnxruntime-node": "1.22.0"
   },
   "engines": {
     "node": ">=18"

@@ -51,7 +51,7 @@ Alternatives:
 ## What it does
 
 1. Checks out your repo, plus this central repo into `.helix-secrets/` (excluded from the scan)
-2. Runs `scripts/scan.mjs` — file enumeration → heuristic patterns + entropy → banding
+2. Installs `onnxruntime-node` (`npm ci` from the locked scanner checkout, with a heuristic-proxy fallback if install fails) and runs `scripts/scan.mjs` — file enumeration → reference preprocessor (108 formats, evasion normalizers) → ONNX 50-feature scoring → banding
 3. Uploads `helix.sarif` to **Code Scanning** (Security → Code scanning alerts)
 4. Uploads `helix.redacted.json` + SARIF as a workflow artifact (14 days)
 5. Comments a masked summary on PRs (idempotent, never posts secrets)
@@ -76,14 +76,18 @@ Set `fail_on_high: true` to fail the check when High findings exist — then wir
 
 ## Local reproduction & model access
 
-The canonical 50-feature model runs in the interactive workbench — **https://infinitode.netlify.app/experiments/helix-secrets/** (page is public; the model loads after a free Infinitode sign-in, and scoring happens locally in your browser).
+The model is in this repo: `model/model.onnx` (frozen 1.0.0, opset 15) with `model/config.json` (presets — source of truth) and `model/rules.json`. The Actions scanner loads it locally in the runner via `onnxruntime-node` (pinned in `package.json`/`package-lock.json`) — **no sign-in and no model download at scan time**. If the ONNX runtime can't be installed/loaded, the scanner falls back to a heuristic proxy (and `scripts/scan-heuristics.mjs` is available as a zero-dependency standalone heuristic scanner).
 
-The GitHub Actions scanner in this repo needs **no sign-in and no model download**: `scripts/scan.mjs` is a standalone implementation of the same spec (presets, thresholds, bands, reason codes in `config/helix.config.json`). Run it locally (zero dependencies, Node ≥ 18):
+The same canonical model also runs in the interactive workbench — **https://infinitode.netlify.app/experiments/helix-secrets/** (page is public; the browser model loads after a free Infinitode sign-in, and scoring happens locally in your browser).
+
+Run it locally (Node ≥ 18):
 
 ```bash
+npm ci            # installs onnxruntime-node from the lockfile
 node scripts/scan.mjs --preset balanced --summary
 # SARIF + redacted JSON:
 node scripts/scan.mjs --preset strict --format sarif --output helix.sarif --redacted-json helix.redacted.json
+npm test          # scorer parity (37 cases) + smoke test (full model + heuristics fallback)
 ```
 
 Compare any Code Scanning alert with the workbench — same bands, same reason codes.
@@ -94,15 +98,20 @@ Every run structurally validates `helix.sarif` in-workflow (`Validate SARIF` ste
 
 ## Configuration
 
-`config/helix.config.json` holds thresholds, bands, reason codes, redaction policy, and scan excludes (`node_modules`, `dist`, vendor, lockfiles, `.helix-secrets/`, …). In the reusable workflow, callers can override scan scope with `with.paths`; a caller-provided `./config/helix.config.json` takes precedence over the central one (the scanner's own checkout is always excluded). See [`docs/workflow-guide.md`](docs/workflow-guide.md).
+Preset thresholds live in `model/config.json` (source of truth, frozen 1.0.0). `config/helix.config.json` holds scan excludes (`node_modules`, `dist`, vendor, lockfiles, `.helix-secrets/`, and `inference/` — the scanner's own reference implementation, excluded so central-repo self-scans don't flag its regex literals), plus band/reason-code metadata mirrored for the heuristic fallback. In the reusable workflow, callers can override scan scope with `with.paths`; a caller-provided `./config/helix.config.json` takes precedence over the central one (the scanner's own checkout is always excluded). See [`docs/workflow-guide.md`](docs/workflow-guide.md).
 
 ## Repo layout
 
 ```
 .github/workflows/helix-secrets-reusable.yml   # central reusable workflow (reference this)
 .github/workflows/helix-secrets.yml            # drop-in workflow (copy this file)
-scripts/scan.mjs                               # zero-dependency scanner
-config/helix.config.json                       # presets, thresholds, excludes, reason codes
+scripts/scan.mjs                               # full-model scanner (ONNX, heuristic-proxy fallback)
+scripts/scan-heuristics.mjs                    # standalone heuristic scanner (zero dependencies)
+model/                                         # model.onnx + config.json (presets) + rules.json
+inference/                                     # reference preprocessor (50 features) + scorer/banding
+config/helix.config.json                       # scan excludes, bands, reason codes (heuristic mirror)
+package.json / package-lock.json               # onnxruntime-node 1.22.0 (pinned, npm ci in workflows)
+tests/                                         # scorer parity + smoke tests (npm test)
 examples/                                      # consumer caller workflows
 docs/workflow-guide.md                         # hosting, inputs, gating, troubleshooting
 ```

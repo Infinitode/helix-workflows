@@ -1,3 +1,6 @@
+# Dependencies (installed in CI / locally via npm ci)
+node_modules/
+
 # Helix Secrets scan outputs
 helix.sarif
 helix.redacted.json

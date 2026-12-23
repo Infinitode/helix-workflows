@@ -14,7 +14,10 @@ workflow's own repo. So `helix-secrets-reusable.yml`:
    override this (e.g. if you forked `helix-workflows` under another name).
 2. Checks out the caller repo at the workspace root, and this central repo into
    `.helix-secrets/` beside it.
-3. Runs `.helix-secrets/scripts/scan.mjs` against the caller's working tree.
+3. Installs the scanner's locked dependencies (`npm ci` in
+   `.helix-secrets/` — onnxruntime-node for `model/model.onnx`; a failed
+   install warns and the scanner falls back to heuristic-proxy scoring).
+4. Runs `.helix-secrets/scripts/scan.mjs` against the caller's working tree.
    The scanner's own checkout is always excluded from the scan.
 
 Consequence: **pinning the consumer pins the scanner.** `@main` tracks the
@@ -125,16 +128,24 @@ To block merges on High findings:
 
 ## Model access
 
-There are two ways to use Helix Secrets, and they need different access:
+The frozen 1.0.0 model ships in this repo — `model/model.onnx` (opset 15,
+fp32, ~307 KB), `model/config.json` (presets/thresholds — source of truth),
+and `model/rules.json` (108 provider formats, evasion normalizers). Two ways
+to use it, with different access:
 
-- **GitHub Actions (this repo): no model download, no sign-in.** The scanner
-  in `scripts/scan.mjs` is a standalone, zero-dependency implementation of the
-  Helix Secrets 1.0.0 spec — same presets, thresholds, bands, and reason codes
-  as `config/helix.config.json`. It runs entirely inside the Actions runner;
-  nothing is fetched from Infinitode at scan time and your source never leaves
-  the runner. (The `onnx_file` / `rules_file` entries in the config name the
-  upstream model's artifacts; `scan.mjs` does not load them at runtime.)
-- **Interactive workbench (canonical 50-feature model):**
+- **GitHub Actions (this repo): model in the runner, no sign-in.** Both
+  workflows `npm ci` the scanner checkout (`onnxruntime-node@1.22.0`, pinned
+  in `package-lock.json`) and `scripts/scan.mjs` runs the reference
+  preprocessor (`inference/preprocess.js`) + ONNX scoring
+  (`inference/scorer.js` banding) entirely inside the runner — nothing is
+  fetched from Infinitode at scan time and your source never leaves the
+  runner. If the ONNX install/load fails, the step warns and the scanner
+  continues in heuristic-proxy mode (check `ONNX: yes/no` in the summary);
+  `scripts/scan-heuristics.mjs` is also available as a standalone
+  zero-dependency heuristic scanner. Note the model file is part of this
+  public repo by design (consumers' workflows check it out at runtime) —
+  the workbench's gated delivery below is a separate deployment concern.
+- **Interactive workbench (browser deployment of the same model):**
   <https://infinitode.netlify.app/experiments/helix-secrets/> — the page and
   scanner UI are public, but the model, rules, and inference runtime load
   only after a free Infinitode sign-in is confirmed (included in every plan,
@@ -145,7 +156,9 @@ No GitHub token beyond the defaults in the examples is needed for either path.
 ## Reproducing locally
 
 ```bash
+npm ci   # onnxruntime-node from the lockfile (skip to test the heuristic proxy fallback)
 node scripts/scan.mjs --preset balanced --summary
+npm test # scorer parity + smoke test (full model + heuristic fallback)
 ```
 
 (from a checkout of this repo, or `.helix-secrets/scripts/scan.mjs` inside a
@@ -185,7 +198,9 @@ node -e "const s=require('./helix.sarif'); console.log(s.runs[0].tool.driver.nam
 
 Merge scanner changes here into `main` (or cut a `v1` tag). Consumers on `@main`
 pick them up automatically; consumers pinned to `@v1`/a SHA stay frozen until
-they bump. Keep `.github/workflows/helix-secrets-reusable.yml` at that path —
+they bump. If dependencies change, regenerate `package-lock.json`
+(`npm install`) in the same commit — workflows run `npm ci` against it.
+Keep `.github/workflows/helix-secrets-reusable.yml` at that path —
 the `uses:` reference and the `GITHUB_WORKFLOW_REF` self-detection depend on it.
 
 ## Troubleshooting
@@ -211,7 +226,12 @@ the `uses:` reference and the `GITHUB_WORKFLOW_REF` self-detection depend on it.
 - **PR comment missing**: needs `pull-requests: write` and `comment_pr: true`;
   fork PRs use restricted tokens — SARIF still uploads.
 - **Too noisy / too quiet**: switch presets — `strict` suppresses, `sensitive`
-  broadens. Thresholds in `config/helix.config.json`.
+  broadens. Thresholds in `model/config.json`.
+- **Summary says `ONNX: no (heuristic proxy)`**: the `Install ONNX runtime`
+  step failed (see its `::warning::` annotation) or the model failed to load.
+  The scan still completes with masked SARIF/JSON, but without ML scores.
+  Check `npm ci` logs in the scanner checkout; locally, `npm ci` then
+  `node scripts/scan.mjs --summary` should print `ONNX: yes`.
 
 ## Support
 

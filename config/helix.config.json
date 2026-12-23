@@ -2,8 +2,9 @@
   "model": "helix-secrets",
   "version": "1.0.0",
   "feature_count": 50,
-  "onnx_file": "model.onnx",
-  "rules_file": "rules.json",
+  "onnx_file": "model/model.onnx",
+  "rules_file": "model/rules.json",
+  "model_config_file": "model/config.json",
   "default_preset": "balanced",
   "presets": {
     "strict": { "review_threshold": 0.78, "high_threshold": 0.86, "description": "Minimum-noise, 1.0.0-rc.1 thresholds" },
@@ -20,7 +21,8 @@
       "node_modules/**", ".git/**", "dist/**", "build/**", ".next/**", ".nuxt/**",
       "vendor/**", "coverage/**", "*.min.js", "*.min.css", "**/*.map",
       "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "helix.sarif", "helix.redacted.json",
-      ".helix-secrets/**", "helix-secrets-workflow/**"
+      ".helix-secrets/**", "helix-secrets-workflow/**",
+      "inference/**"
     ],
     "max_file_bytes": 1048576,
     "binary_skip": true

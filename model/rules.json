@@ -1,0 +1,30 @@
+{
+  "model": "helix-secrets",
+  "version": "1.0.0",
+  "supported_provider_format_count": 108,
+  "feature_count": 50,
+  "default_preset": "balanced",
+  "evasion_normalizers": [
+    "backslash_multiline_continuation",
+    "multiline_string_literal_concatenation",
+    "zero_width_strip",
+    "nfkc_fullwidth_ascii",
+    "inline_comment_strip",
+    "hex_and_unicode_escape_decode",
+    "url_percent_decode",
+    "escaped_quote_and_html_quote_unescape",
+    "adjacent_literal_concatenation",
+    "base64_inner_token_basic_auth_and_json_data_uri_decode"
+  ],
+  "blob_masker_rules": [
+    "binary_media_data_uri_base64_assets_only",
+    "ipynb_binary_mime_outputs_and_widget_state",
+    "ipynb_cell_id_and_model_id_metadata",
+    "gosum_h1_sha256_sri_and_git_rev_digests",
+    "uniform_60_80_char_base64_blocks_without_pem_header",
+    "unkeyed_120plus_char_base64_runs"
+  ],
+  "fixture_downgrade_policy": "Explicit fixture/placeholder markers without strong vendor prefix, invalid CRC32 40-char GitHub/npm tokens, and non-prefixed repeated test/doc fixtures are suppressed to Low; strong-prefix tokens in fixture/test paths are capped at Medium (Review) and never promoted to High.",
+  "possible_password_tier_enabled": false,
+  "redaction_default": "first4_last2_with_length"
+}

@@ -1,26 +1,34 @@
 #!/usr/bin/env node
 /**
- * Helix Secrets — standalone scanner for GitHub Actions + local use
- * - Zero dependencies, Node 18+
- * - Enumerates workspace files (respects exclude globs + binary skip)
- * - Regex prefilter for ~25 provider/sensitive patterns + entropy heuristic
- * - Bands via presets (strict/balanced/sensitive) matching Helix 1.0.0 thresholds
+ * Helix Secrets — full-model scanner for GitHub Actions + local use
+ * - Real ONNX inference: model/model.onnx (50 features) via inference/preprocess.js + inference/scorer.js
+ * - Falls back to a heuristic proxy when onnxruntime-node/model is unavailable (see scripts/scan-heuristics.mjs for the standalone heuristic scanner)
  * - Always masked output: SARIF + redacted JSON, never raw values
+ * Layout (relative to this script): ../model/{model.onnx,config.json,rules.json}, ../inference/{preprocess,scorer}.js
  */
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(scriptDir, "..");
+const MODEL_ONNX = path.join(ROOT, "model/model.onnx");
+const MODEL_CONFIG = path.join(ROOT, "model/config.json");
+const MODEL_RULES = path.join(ROOT, "model/rules.json");
+const PREPROCESS_JS = path.join(ROOT, "inference/preprocess.js");
+const SCORER_JS = path.join(ROOT, "inference/scorer.js");
 
 const args = process.argv.slice(2);
-function flag(name, def="") {
+function flag(name, def = "") {
   const i = args.indexOf(`--${name}`);
   if (i === -1) return def;
-  const v = args[i+1];
+  const v = args[i + 1];
   if (!v || v.startsWith("--")) return "true";
   return v;
 }
-function hasFlag(name){ return args.includes(`--${name}`); }
+function hasFlag(name) { return args.includes(`--${name}`); }
 
-const preset = (flag("preset", process.env.HELIX_PRESET || "balanced") || "balanced").toLowerCase();
+const presetArg = (flag("preset", process.env.HELIX_PRESET || "balanced") || "balanced").toLowerCase();
 const pathsArg = flag("paths", ".");
 const outSarif = flag("output", flag("o", "helix.sarif"));
 const outRedacted = flag("redacted-json", "helix.redacted.json");
@@ -28,58 +36,82 @@ const format = flag("format", "both");
 // Explicit --summary is honoured even with --format sarif (the workflows rely on this).
 const wantSummary = hasFlag("summary") || format === "summary" || format === "both" || format === "human";
 
-// ── Presets (Helix Secrets 1.0.0) ──
+// ── Model config (presets source of truth) + rules ──
+function readJson(p) {
+  try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch { return null; }
+}
+const modelConfig = readJson(MODEL_CONFIG) || {};
 const PRESETS = {
-  strict:    { review: 0.78, high: 0.86, label: "strict" },
-  balanced:  { review: 0.32, high: 0.70, label: "balanced" },
-  sensitive: { review: 0.28, high: 0.70, label: "sensitive" },
+  strict:    { review: modelConfig.presets?.strict?.review_threshold ?? 0.78,    high: modelConfig.presets?.strict?.high_threshold ?? 0.86 },
+  balanced:  { review: modelConfig.presets?.balanced?.review_threshold ?? 0.32,  high: modelConfig.presets?.balanced?.high_threshold ?? 0.70 },
+  sensitive: { review: modelConfig.presets?.sensitive?.review_threshold ?? 0.28, high: modelConfig.presets?.sensitive?.high_threshold ?? 0.70 },
 };
-const T = PRESETS[preset] || PRESETS.balanced;
+const T = PRESETS[presetArg] || PRESETS.balanced;
+const modelVersion = modelConfig.version || "1.0.0";
+
+// ── Preprocessor + scorer (reference inference stack) ──
+let SecretsPreprocessor, effectiveBand;
+try {
+  ({ SecretsPreprocessor } = await import(pathToFileURL(PREPROCESS_JS).href));
+  ({ effectiveBand } = await import(pathToFileURL(SCORER_JS).href));
+} catch (e) {
+  console.error(`[helix] failed to load inference stack (${e.message}) — check inference/preprocess.js + inference/scorer.js next to model/`);
+  process.exit(2);
+}
+if (typeof SecretsPreprocessor !== "function" || typeof effectiveBand !== "function") {
+  console.error("[helix] inference stack must export SecretsPreprocessor + effectiveBand — check bundle");
+  process.exit(2);
+}
+const prep = new SecretsPreprocessor(readJson(MODEL_RULES) || {}, "current");
+
+// ── ONNX session — lazy, with graceful fallback ──
+let ort = null;
+let session = null;
+let ortAvailable = false;
+try {
+  ort = await import("onnxruntime-node");
+  if (!fs.existsSync(MODEL_ONNX)) throw new Error(`Model not found: ${MODEL_ONNX}`);
+  const buf = fs.readFileSync(MODEL_ONNX);
+  session = await ort.InferenceSession.create(buf, { executionProviders: ["cpu"] });
+  ortAvailable = true;
+  console.log(`[helix] ONNX loaded: model/model.onnx (${(buf.length / 1024).toFixed(0)} KB) opset=${modelConfig.opset ?? "?"}`);
+} catch (e) {
+  console.warn(`[helix] ONNX not available (${e.message}) — heuristic proxy mode (no ML scores). Install with: npm ci (onnxruntime-node)`);
+}
 
 // ── Config + excludes ──
 // The workflows check the scanner out into `.helix-secrets/` inside the caller's
 // workspace, so that directory must never be scanned as part of the caller repo.
-// Config resolution order: caller's ./config/helix.config.json (explicit override)
-// → config next to this script (central checkout / standalone repo) → legacy
-// helix-secrets-workflow/ subfolder layout from the original bundle.
-let excludeGlobs = ["node_modules/**",".git/**","dist/**","build/**",".next/**",".nuxt/**","vendor/**","coverage/**","*.min.js","*.min.css","**/*.map","package-lock.json","pnpm-lock.yaml","yarn.lock","helix.sarif","helix.redacted.json",".helix-secrets/**","helix-secrets-workflow/**"];
-try {
-  const scriptCfg = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../config/helix.config.json");
-  const cfgCandidates = [
-    path.resolve("config/helix.config.json"),
-    scriptCfg,
-    path.resolve("helix-secrets-workflow/config/helix.config.json"),
-  ];
-  for (const cfgPath of cfgCandidates) {
-    if (fs.existsSync(cfgPath)) {
-      const cfg = JSON.parse(fs.readFileSync(cfgPath,"utf8"));
-      if (cfg.scan?.exclude_globs) excludeGlobs = cfg.scan.exclude_globs;
-      break;
-    }
-  }
-} catch {}
-// Always exclude the scanner's own checkout, even if a caller-supplied config
-// replaced the default exclude list above.
+// Config resolution: caller's ./config/helix.config.json (explicit override)
+// → config next to this scanner → legacy layouts.
+let excludeGlobs = ["node_modules/**", ".git/**", "dist/**", "build/**", ".next/**", ".nuxt/**", "vendor/**", "coverage/**", "*.min.js", "*.min.css", "**/*.map", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "helix.sarif", "helix.redacted.json", ".helix-secrets/**", "helix-secrets-workflow/**"];
+for (const cfgPath of [
+  path.resolve("config/helix.config.json"),
+  path.join(ROOT, "config/helix.config.json"),
+  path.resolve("helix-secrets-workflow/config/helix.config.json"),
+]) {
+  const cfg = readJson(cfgPath);
+  if (cfg?.scan?.exclude_globs) { excludeGlobs = cfg.scan.exclude_globs; break; }
+}
 for (const p of [".helix-secrets/**", "helix-secrets-workflow/**"]) {
   if (!excludeGlobs.includes(p)) excludeGlobs.push(p);
 }
-function globMatch(file, pattern){
-  // minimal glob: handles **, *, exact
-  const esc = pattern.replace(/[.+^${}()|[\]\\]/g,"\\$&").replace(/\*\*/g,"§§").replace(/\*/g,"[^/]*").replace(/§§/g,".*");
+function globMatch(file, pattern) {
+  const esc = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*/g, "§§").replace(/\*/g, "[^/]*").replace(/§§/g, ".*");
   return new RegExp(`^${esc}$`).test(file) || new RegExp(`(^|/)${esc}($|/)`).test(file);
 }
-function isExcluded(rel){
+function isExcluded(rel) {
   return excludeGlobs.some(p => globMatch(rel, p) || globMatch(path.basename(rel), p));
 }
 
 // ── File enumeration ──
-function walk(dir, base="."){
-  let out=[];
+function walk(dir, base = ".") {
+  let out = [];
   let entries;
-  try { entries = fs.readdirSync(dir, { withFileTypes:true }); } catch { return out; }
-  for (const e of entries){
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+  for (const e of entries) {
     const full = path.join(dir, e.name);
-    const rel = path.relative(base, full).replace(/\\/g,"/");
+    const rel = path.relative(base, full).replace(/\\/g, "/");
     if (isExcluded(rel) || isExcluded(e.name)) continue;
     if (e.isDirectory()) out.push(...walk(full, base));
     else if (e.isFile()) {
@@ -92,86 +124,53 @@ function walk(dir, base="."){
   }
   return out;
 }
-function resolveRoots(){
+function resolveRoots() {
   const raw = pathsArg && pathsArg !== "." ? pathsArg : ".";
-  // support comma-separated or single glob
-  const parts = raw.split(",").map(s=>s.trim()).filter(Boolean);
-  let files=[];
-  for (const p of parts){
+  const parts = raw.split(",").map(s => s.trim()).filter(Boolean);
+  let files = [];
+  for (const p of parts) {
     const abs = path.resolve(p);
     try {
       const st = fs.statSync(abs);
       if (st.isDirectory()) files.push(...walk(abs, path.resolve(".")));
-      else if (st.isFile()) files.push({ full: abs, rel: path.relative(path.resolve("."), abs).replace(/\\/g,"/"), size: st.size });
+      else if (st.isFile()) files.push({ full: abs, rel: path.relative(path.resolve("."), abs).replace(/\\/g, "/"), size: st.size });
     } catch {
-      // treat as glob prefix heuristic: scan cwd and filter
       const all = walk(path.resolve("."), path.resolve("."));
-      const prefix = p.replace(/\*\*|\*.*$/,"").replace(/\/$/,"");
-      files.push(...all.filter(f=> !prefix || f.rel.startsWith(prefix)));
+      const prefix = p.replace(/\*\*|\*.*$/, "").replace(/\/$/, "");
+      files.push(...all.filter(f => !prefix || f.rel.startsWith(prefix)));
       break;
     }
   }
-  // dedupe by rel
   const seen = new Set();
-  return files.filter(f=> (seen.has(f.rel) ? false : (seen.add(f.rel), true)));
+  return files.filter(f => (seen.has(f.rel) ? false : (seen.add(f.rel), true)));
 }
 
-// ── Patterns (subset of 108 provider formats; advisory) ──
-const PATTERNS = [
-  { id:"aws_access_key",   re: /\b(AKIA|ASIA)[0-9A-Z]{16}\b/g, reason:"PROVIDER_TOKEN_SIGNATURE", w:0.92 },
-  { id:"aws_secret",       re: /aws_secret_access_key\s*[:=]\s*["']?[A-Za-z0-9/+=]{40}["']?/gi, reason:"SENSITIVE_ASSIGNMENT_CONTEXT", w:0.88 },
-  { id:"github_pat",       re: /\bgh[opsu]_[A-Za-z0-9_]{36,255}\b/g, reason:"PROVIDER_TOKEN_SIGNATURE", w:0.95 },
-  { id:"github_pat_classic", re: /\bghp_[A-Za-z0-9]{36,255}\b/g, reason:"PROVIDER_TOKEN_SIGNATURE", w:0.95 },
-  { id:"stripe_sk",        re: /\bsk_(live|test)_[A-Za-z0-9]{20,}\b/g, reason:"PROVIDER_TOKEN_SIGNATURE", w:0.95 },
-  { id:"stripe_pk",        re: /\bpk_(live|test)_[A-Za-z0-9]{20,}\b/g, reason:"PROVIDER_TOKEN_SIGNATURE", w:0.75 },
-  { id:"slack_token",      re: /\bxox[bpras]-[0-9A-Za-z-]{10,}\b/g, reason:"PROVIDER_TOKEN_SIGNATURE", w:0.93 },
-  { id:"private_key",      re: /-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----/g, reason:"PEM_PRIVATE_KEY_HEADER", w:0.98 },
-  { id:"jwt",              re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, reason:"STRUCTURED_JWT_TOKEN", w:0.82 },
-  { id:"npm_token",        re: /\bnpm_[A-Za-z0-9]{36,}\b/g, reason:"PROVIDER_TOKEN_SIGNATURE", w:0.92 },
-  { id:"gcp_sa_key",       re: /"type"\s*:\s*"service_account"/g, reason:"PROVIDER_TOKEN_SIGNATURE", w:0.85 },
-  { id:"twilio",           re: /\bSK[a-f0-9]{32}\b/g, reason:"PROVIDER_TOKEN_SIGNATURE", w:0.90 },
-  { id:"sendgrid",         re: /\bSG\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\b/g, reason:"PROVIDER_TOKEN_SIGNATURE", w:0.92 },
-  { id:"generic_secret_assign", re: /(?:api[_-]?key|apikey|secret|password|passwd|pwd)\s*[:=]\s*["'][^"']{8,}["']/gi, reason:"SENSITIVE_ASSIGNMENT_CONTEXT", w:0.62 },
-  { id:"url_creds",        re: /https?:\/\/[^/\s:]+:[^@\s\/]+@[^\s]+/g, reason:"URL_OR_BASIC_AUTH_CREDENTIAL", w:0.84 },
-  { id:"discord_webhook",  re: /https:\/\/discord(?:app)?\.com\/api\/webhooks\/[0-9]+\/[A-Za-z0-9_-]+/g, reason:"PROVIDER_TOKEN_SIGNATURE", w:0.92 },
-  { id:"openai_key",       re: /\bsk-[A-Za-z0-9]{20,}T3BlbkFJ[A-Za-z0-9]{20,}\b|\bsk-proj-[A-Za-z0-9_-]{20,}\b/g, reason:"PROVIDER_TOKEN_SIGNATURE", w:0.90 },
-  { id:"anthropic_key",    re: /\bsk-ant-[A-Za-z0-9_-]{20,}\b/g, reason:"PROVIDER_TOKEN_SIGNATURE", w:0.90 },
-];
-
-// Entropy helper
-function shannon(s){
-  if (!s || s.length < 8) return 0;
-  const freq={}; for(const c of s) freq[c]=(freq[c]||0)+1;
-  let e=0; for(const k in freq){ const p=freq[k]/s.length; e -= p*Math.log2(p); }
-  return e;
-}
-function maskValue(v){
+// ── Helpers ──
+function maskValue(v) {
   if (!v) return "(empty)";
   const s = String(v);
-  if (s.length <= 8) return `${s[0]||""}*** (len ${s.length})`;
-  return `${s.slice(0,4)}…${s.slice(-2)} (len ${s.length})`;
+  if (s.length <= 8) return `${s[0] || ""}*** (len ${s.length})`;
+  return `${s.slice(0, 4)}…${s.slice(-2)} (len ${s.length})`;
 }
-function isBinary(buf){
-  // null byte heuristic
-  for(let i=0;i<Math.min(buf.length, 1024);i++) if(buf[i]===0) return true;
+function isBinary(buf) {
+  for (let i = 0; i < Math.min(buf.length, 1024); i++) if (buf[i] === 0) return true;
   return false;
 }
-
-// Score: pattern weight adjusted by entropy + context downgrades
-function scoreMatch(m, line, fileRel){
-  let s = m.w;
-  const ent = shannon(m.value);
-  if (ent > 4.2) s = Math.min(0.98, s + 0.06);
-  else if (ent < 3.2) s = Math.max(0.15, s - 0.12);
-  // fixture/test path downgrade
-  if (/(?:__tests__|__fixtures__|test|spec|fixture|example|mock)/i.test(fileRel)) s -= 0.18;
-  if (/example|placeholder|dummy|fake/i.test(line)) s -= 0.15;
-  return Math.max(0, Math.min(1, s));
+function positionAt(text, start, fallbackLine) {
+  if (typeof start !== "number" || start < 0 || start > text.length) {
+    return { line: fallbackLine || 1, col: 1 };
+  }
+  const prefix = text.slice(0, start);
+  const line = prefix.split("\n").length;
+  const col = start - prefix.lastIndexOf("\n");
+  return { line, col: Math.max(1, col) };
 }
-function bandFor(score){
-  if (score >= T.high) return "High";
-  if (score >= T.review) return "Medium";
-  return "Low";
+function positiveProbabilities(out, count) {
+  // Model outputs: label [1,*] + probabilities [n,2]; positive class is index 1.
+  const probs = out.probabilities || out[Object.keys(out).find(k => k !== "label")];
+  if (!probs?.data) throw new Error("model output missing probabilities");
+  const stride = probs.dims?.length >= 2 ? probs.dims[probs.dims.length - 1] : 2;
+  return Array.from({ length: count }, (_, i) => Number(probs.data[i * stride + 1]));
 }
 
 // ── Scan ──
@@ -179,7 +178,7 @@ const files = resolveRoots();
 let filesScanned = 0;
 let findings = [];
 
-for (const f of files){
+for (const f of files) {
   let content;
   try {
     const buf = fs.readFileSync(f.full);
@@ -187,46 +186,62 @@ for (const f of files){
     content = buf.toString("utf8");
   } catch { continue; }
   filesScanned++;
-  const lines = content.split(/\r?\n/);
-  for (let li=0; li<lines.length; li++){
-    const line = lines[li];
-    if (line.length > 4096) continue; // skip minified blobs
-    for (const pat of PATTERNS){
-      pat.re.lastIndex = 0;
-      let m;
-      while ((m = pat.re.exec(line)) !== null){
-        const value = m[0].slice(0, 500);
-        const sc = scoreMatch({ ...pat, value }, line, f.rel);
-        const band = bandFor(sc);
-        if (band === "Low") continue; // suppressed
-        findings.push({
-          file: f.rel,
-          line: li+1,
-          col: m.index+1,
-          band,
-          score: Number(sc.toFixed(3)),
-          reason: pat.reason,
-          pattern: pat.id,
-          previewMasked: maskValue(value),
-        });
-        if (m[0].length === 0) pat.re.lastIndex++;
-      }
+
+  let candidates = [];
+  try { candidates = prep.extractCandidates(content, f.rel) || []; } catch (e) { console.warn(`[helix] extractCandidates failed for ${f.rel}: ${e.message}`); continue; }
+  if (!candidates.length) continue;
+
+  const featsList = candidates.map(c => prep.featurizeCandidate(c));
+
+  // One batched ONNX run per file; per-file failure falls back to the proxy.
+  let probs = null;
+  if (ortAvailable && session) {
+    try {
+      const flat = new Float32Array(featsList.length * 50);
+      featsList.forEach((feats, i) => flat.set(feats, i * 50));
+      const out = await session.run({ input: new ort.Tensor("float32", flat, [featsList.length, 50]) });
+      probs = positiveProbabilities(out, candidates.length);
+    } catch (e) {
+      console.warn(`[helix] inference failed for ${f.rel}: ${e.message} — heuristic proxy for this file`);
+      probs = null;
     }
+  }
+
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i];
+    const feats = featsList[i];
+    // Without ONNX: entropy/prefix proxy via the same banding (never claimed as ML score).
+    const prob = probs ? probs[i] : (feats[16] === 1 || feats[17] === 1 ? 0.45 : 0.18);
+    const [band, score] = effectiveBand(prob, feats, T.review, T.high);
+    if (band === "Low") continue;
+    const reasons = prep.extractReasonCodes(feats) || [];
+    const pos = positionAt(content, c.start, c.line);
+    findings.push({
+      file: f.rel,
+      line: pos.line,
+      col: pos.col,
+      band,
+      score: Number(score.toFixed(3)),
+      prob: Number(prob.toFixed(4)),
+      reason: reasons[0] || "SENSITIVE_ASSIGNMENT_CONTEXT",
+      pattern: c.pattern || c.id || "candidate",
+      previewMasked: maskValue(c.value),
+    });
   }
 }
 
-// Dedupe same file:line:pattern
+// Dedupe same file:line:preview:reason
 {
-  const seen=new Set();
-  findings = findings.filter(f=>{
-    const k=`${f.file}:${f.line}:${f.pattern}:${f.previewMasked}`;
+  const seen = new Set();
+  findings = findings.filter(f => {
+    const k = `${f.file}:${f.line}:${f.previewMasked}:${f.reason}`;
     if (seen.has(k)) return false;
     seen.add(k); return true;
   });
 }
 
 // ── SARIF ──
-function toSarif(findings){
+function toSarif(findings) {
   return {
     version: "2.1.0",
     $schema: "https://json.schemastore.org/sarif-2.1.0.json",
@@ -234,20 +249,20 @@ function toSarif(findings){
       tool: {
         driver: {
           name: "Helix Secrets",
-          version: "1.0.0",
+          version: modelVersion,
           informationUri: "https://infinitode.netlify.app/experiments/helix-secrets/",
           rules: [
-            { id:"HS001", name:"AdvisorySecretTriage", shortDescription:{ text:"Advisory secret-like pattern (masked, human review required)" }, fullDescription:{ text:"Heuristic prefilter + banding; always masked. No finding ≠ clean." }, helpUri:"https://infinitode.netlify.app/experiments/helix-secrets/" }
+            { id: "HS001", name: "AdvisorySecretTriage", shortDescription: { text: "Advisory secret-like pattern (masked, human review required)" }, fullDescription: { text: `Deterministic prefilter + ${ortAvailable ? "ONNX" : "heuristic proxy"} scoring (50 features). Advisory-only. No finding ≠ clean.` }, helpUri: "https://infinitode.netlify.app/experiments/helix-secrets/" }
           ]
         }
       },
-      invocations: [{ executionSuccessful:true }],
-      results: findings.map(f=> ({
+      invocations: [{ executionSuccessful: true }],
+      results: findings.map(f => ({
         ruleId: "HS001",
         level: f.band === "High" ? "error" : "warning",
-        message: { text: `[${f.band}] ${f.file}:${f.line} — ${f.reason} (${f.pattern}) score ${f.score.toFixed(3)} — ${f.previewMasked}` },
-        locations: [{ physicalLocation:{ artifactLocation:{ uri: f.file }, region:{ startLine: f.line, startColumn: f.col || 1 } } }],
-        properties: { band: f.band, preset, reason: f.reason, tags:["security","advisory"] }
+        message: { text: `[${f.band}] ${f.file}:${f.line} — ${f.reason} score ${f.score.toFixed(3)} (p=${f.prob}) — ${f.previewMasked}` },
+        locations: [{ physicalLocation: { artifactLocation: { uri: f.file }, region: { startLine: f.line, startColumn: f.col || 1 } } }],
+        properties: { band: f.band, preset: presetArg, reason: f.reason, tags: ["security", "advisory"] }
       }))
     }]
   };
@@ -258,46 +273,44 @@ const sarif = toSarif(findings);
 if (format === "sarif" || format === "both") {
   fs.mkdirSync(path.dirname(path.resolve(outSarif)) || ".", { recursive: true });
   fs.writeFileSync(outSarif, JSON.stringify(sarif, null, 2), "utf8");
-  console.log(`[helix] SARIF → ${outSarif} (${findings.length} findings, preset=${preset})`);
+  console.log(`[helix] SARIF → ${outSarif} (${findings.length} findings, preset=${presetArg}, onnx=${ortAvailable})`);
 }
 const redacted = {
   schema: "helix-secrets/1.0.0",
-  preset,
+  preset: presetArg,
   thresholds: { review: T.review, high: T.high },
-  scanned: { head, at: new Date().toISOString(), filesScanned },
+  scanned: { head, at: new Date().toISOString(), filesScanned, onnx: ortAvailable, model: "model/model.onnx" },
   filesScanned,
   findings,
   disclaimer: "Advisory-only. Masked by default. No findings ≠ clean. Human review required. Source never leaves runner.",
 };
-fs.mkdirSync(path.dirname(path.resolve(outRedacted)) || ".", { recursive:true });
+fs.mkdirSync(path.dirname(path.resolve(outRedacted)) || ".", { recursive: true });
 fs.writeFileSync(outRedacted, JSON.stringify(redacted, null, 2), "utf8");
 console.log(`[helix] redacted JSON → ${outRedacted}`);
 
-if (wantSummary){
-  const high = findings.filter(f=>f.band==="High").length;
+if (wantSummary) {
+  const high = findings.filter(f => f.band === "High").length;
   const review = findings.length - high;
-  const line = `## Helix Secrets — ${preset} — ${findings.length} findings (${high} High, ${review} Review)`;
-  console.log(`\n${line}`);
-  console.log(`Thresholds: Review ≥ ${T.review}, High ≥ ${T.high} · Files: ${filesScanned}`);
-  if (findings.length){
-    for (const f of findings.slice(0, 80)){
-      console.log(`- [${f.band}] ${f.file}:${f.line} ${f.reason} ${f.previewMasked} score=${f.score}`);
+  console.log(`\n## Helix Secrets — ${presetArg} — ${findings.length} findings (${high} High, ${review} Review)`);
+  console.log(`Thresholds: Review ≥ ${T.review}, High ≥ ${T.high} · Files: ${filesScanned} · ONNX: ${ortAvailable ? "yes" : "no (heuristic proxy)"}`);
+  if (findings.length) {
+    for (const f of findings.slice(0, 80)) {
+      console.log(`- [${f.band}] ${f.file}:${f.line} ${f.reason} ${f.previewMasked} score=${f.score} p=${f.prob}`);
     }
-    if (findings.length > 80) console.log(`… and ${findings.length-80} more (see SARIF artifact)`);
+    if (findings.length > 80) console.log(`… and ${findings.length - 80} more (see SARIF artifact)`);
   } else {
     console.log("No findings in this preset — advisory only, does not imply clean.");
   }
-  // GitHub Actions job summary
   const summaryPath = process.env.GITHUB_STEP_SUMMARY;
-  if (summaryPath){
+  if (summaryPath) {
     try {
       const md = [
-        `### Helix Secrets — ${preset} — ${findings.length} findings (${high} High, ${review} Review)`,
+        `### Helix Secrets — ${presetArg} — ${findings.length} findings (${high} High, ${review} Review)`,
         ``,
-        `Advisory-only, masked, no findings ≠ clean. Scanned **${filesScanned}** files (Review ≥ ${T.review}, High ≥ ${T.high}).`,
-        high>0 ? `\n**${high} High — prioritize review before merge.**\n` : ``,
+        `Advisory-only, masked, no findings ≠ clean. Scanned **${filesScanned}** files (Review ≥ ${T.review}, High ≥ ${T.high}; ONNX: ${ortAvailable ? "yes" : "heuristic proxy"}).`,
+        high > 0 ? `\n**${high} High — prioritize review before merge.**\n` : ``,
         findings.length ? `\n<details><summary>Findings (masked)</summary>\n\n| Band | Location | Reason | Preview | Score |\n|---|---|---|---|` : ``,
-        ...findings.slice(0,100).map(f=> `| ${f.band} | \`${f.file}:${f.line}\` | ${f.reason} | \`${f.previewMasked}\` | ${f.score} |`),
+        ...findings.slice(0, 100).map(f => `| ${f.band} | \`${f.file}:${f.line}\` | ${f.reason} | \`${f.previewMasked}\` | ${f.score} |`),
         findings.length ? `\n</details>` : ``,
       ].filter(Boolean).join("\n");
       fs.appendFileSync(summaryPath, md + "\n");
