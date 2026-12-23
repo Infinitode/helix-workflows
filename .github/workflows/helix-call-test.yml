@@ -1,0 +1,16 @@
+name: Temporary caller validation (will be removed)
+on:
+  pull_request:
+    paths: ["**.js", "**.ts", "**.py", "**.json"]
+    types: [opened, synchronize]
+  workflow_dispatch:
+jobs:
+  call-helix:
+    uses: ./.github/workflows/helix-secrets-reusable.yml
+    with:
+      preset: balanced
+    permissions:
+      contents: read
+      pull-requests: write
+      security-events: write
+      actions: read
