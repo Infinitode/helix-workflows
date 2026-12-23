@@ -1,0 +1,16 @@
+name: TEMP under-granted caller probe (will be removed)
+on:
+  pull_request:
+    paths: ["**.js", "**.ts", "**.py", "**.json"]
+    types: [opened, synchronize]
+jobs:
+  call-helix:
+    uses: ./.github/workflows/helix-secrets-reusable.yml
+    with:
+      preset: balanced
+      comment_pr: false
+      upload_sarif: false
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
