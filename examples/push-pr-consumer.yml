@@ -12,11 +12,11 @@ on:
 
 jobs:
   helix:
-    permissions:
+    permissions: # keep all four, or GitHub refuses to start the run
       contents: read
       actions: read            # codeql-action status reporting
-      security-events: write   # SARIF → Code Scanning (drop if upload_sarif: false)
-      pull-requests: write     # PR comment (drop if comment_pr: false)
+      security-events: write   # SARIF → Code Scanning
+      pull-requests: write     # PR comment
     uses: Infinitode/helix-workflows/.github/workflows/helix-secrets-reusable.yml@main
     with:
       preset: balanced

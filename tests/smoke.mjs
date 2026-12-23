@@ -127,6 +127,23 @@ try {
     assert.ok(uris.includes("my%20dir/d%20%C3%A9.js"));
   });
 
+  test("every example of calling the reusable workflow grants all the permissions it requests", () => {
+    // GitHub does not start a called workflow that requests more than its caller allows.
+    const read = (file) => fs.readFileSync(path.join(root, file), "utf8").replaceAll("\r", "");
+    const reusable = ".github/workflows/helix-secrets-reusable.yml";
+    const grants = (text) => [...text.matchAll(/^[ #]*([a-z-]+): (read|write)\b/gm)].map((m) => `${m[1]}: ${m[2]}`);
+    const [header, body] = read(reusable).split("\non:\n");
+    const requested = grants(body);
+    assert.equal(requested.length, 4);
+    const snippets = [[reusable, header]];
+    for (const file of fs.readdirSync(path.join(root, "examples"))) snippets.push([file, read(`examples/${file}`)]);
+    for (const file of ["README.md", "docs/workflow-guide.md"])
+      for (const [, code] of read(file).matchAll(/```yaml\n(.*?)```/gs)) snippets.push([file, code]);
+    const callers = snippets.filter(([, text]) => /jobs:/.test(text) && /uses: \S+helix-secrets-reusable\.yml@/.test(text));
+    assert.equal(callers.length, 7);
+    for (const [file, text] of callers) assert.deepEqual(requested.filter((p) => !grants(text).includes(p)), [], file);
+  });
+
   test("large binary files do not use up the text limit", () => {
     const repo = folder("binaries", { "z.js": line(61) });
     for (let i = 0; i < 65; i++) { // 130 MiB, sorted before z.js; empty space takes no room on disk

@@ -14,6 +14,7 @@ permissions:
   contents: read
   actions: read          # codeql-action status reporting (GET workflow run)
   security-events: write # SARIF → Code Scanning
+  pull-requests: write   # unused here, but the run cannot start without it
 jobs:
   helix:
     uses: Infinitode/helix-workflows/.github/workflows/helix-secrets-reusable.yml@main

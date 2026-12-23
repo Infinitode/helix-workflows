@@ -104,10 +104,11 @@ permissions:
   pull-requests: write     # PR comment
 ```
 
-Grant these on the **calling job** in the consumer (see the example above) —
-for a reusable workflow the caller's job permissions bound the token. If your
-org restricts `pull-requests: write`, set `comment_pr: false` — SARIF and
-artifacts still work.
+Grant **all four** in the consumer, on the calling job (see the example above) or
+at the top of the file, even with `comment_pr: false` or `upload_sarif: false`.
+GitHub refuses to start a reusable workflow that requests more than its caller
+allows: the run ends as "Startup failure" with no jobs and no logs. If you
+cannot grant one of them, use the drop-in file and remove it there.
 
 ## Branch protection gating
 
@@ -248,10 +249,12 @@ the `uses:` reference depends on it.
   "Advanced Security must be enabled". By default the
   job stays green (the step failure/annotation is still visible) and the
   redacted JSON/SARIF artifacts are uploaded; set `sarif_required: true` to
-  make the upload fatal, or `upload_sarif: false` to skip it. Also ensure the
-  caller grants `actions: read` (the CodeQL action reports status via the
+  make the upload fatal, or `upload_sarif: false` to skip it. In the drop-in
+  file, also keep `actions: read` (the CodeQL action reports status via the
   workflow-run API; without it the upload fails with "Resource not accessible
   by integration").
+- **"Startup failure", no jobs**: the calling job does not grant all four
+  permissions, see "Permissions" above.
 - **PR comment missing**: needs `pull-requests: write` and `comment_pr: true`;
   fork PRs use restricted tokens — SARIF still uploads.
 - **Too noisy / too quiet**: switch presets — `strict` suppresses, `sensitive`
