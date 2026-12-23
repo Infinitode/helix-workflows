@@ -6,7 +6,9 @@
 name: ZZ Test Reusable Caller (temporary)
 
 on:
-  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [arena/b591746b-helix-workflows]
 
 jobs:
   helix:
