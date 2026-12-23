@@ -13,10 +13,10 @@ import { fileURLToPath } from "node:url";
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const readJson = (p) => JSON.parse(fs.readFileSync(p, "utf8"));
 
-// Same limits as the experiment.
+// Same limits as the experiment when it loads a repository from GitHub.
 const MAX_FILES = 12_000;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
-const MAX_TOTAL_BYTES = 120 * 1024 * 1024;
+const MAX_TEXT_BYTES = 120 * 1024 * 1024; // images, models and other binaries do not count
 const BINARY_PROBE_BYTES = 8192;
 
 const WORKBENCH = "https://infinitode.netlify.app/experiments/helix-secrets/";
@@ -139,21 +139,23 @@ export async function eachTextFile(options, scan) {
   const cwd = process.cwd();
   const { files, excluded } = selectFiles(cwd, options);
   const stats = { filesScanned: 0, skippedLarge: 0, skippedBinary: 0, excludedByConfig: excluded, truncated: false };
-  let total = 0;
+  let read = 0, textBytes = 0;
   for (const rel of files) {
     const full = path.resolve(cwd, rel);
     const stat = fs.lstatSync(full, { throwIfNoEntry: false });
     if (!stat?.isFile()) continue; // deleted, symlink or submodule
     if (stat.size > MAX_FILE_BYTES) { stats.skippedLarge++; continue; }
-    if (stats.filesScanned >= MAX_FILES || total + stat.size > MAX_TOTAL_BYTES) { stats.truncated = true; break; }
+    if (read >= MAX_FILES) { stats.truncated = true; break; }
+    read++;
     const bytes = fs.readFileSync(full);
-    total += bytes.length;
     if (bytes.subarray(0, BINARY_PROBE_BYTES).includes(0)) { stats.skippedBinary++; continue; }
+    if (textBytes + bytes.length > MAX_TEXT_BYTES) { stats.truncated = true; continue; }
+    textBytes += bytes.length;
     stats.filesScanned++;
     await scan(rel, new TextDecoder("utf-8").decode(bytes));
   }
   if (excluded) warn(`${excluded} file(s) left out by this repository's config/helix.config.json`);
-  if (stats.truncated) warn("safety limit reached (12,000 files or 120 MiB) — results may be incomplete");
+  if (stats.truncated) warn("safety limit reached (12,000 files or 120 MiB of text) — results may be incomplete");
   return stats;
 }
 

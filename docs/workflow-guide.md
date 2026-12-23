@@ -123,7 +123,8 @@ To block merges on High findings:
 ## Customizing scan scope
 
 By default the scan covers what the experiment covers: every text file up to
-2 MiB in the repository, at most 12,000 files and 120 MiB. That includes
+2 MiB in the repository, at most 12,000 files and 120 MiB of text (images and
+other binary files do not count towards the 120 MiB). That includes
 committed `dist/`, `vendor/`, minified files and lockfiles. Files that Git
 ignores, the scanner's own checkout and its reports are left out.
 

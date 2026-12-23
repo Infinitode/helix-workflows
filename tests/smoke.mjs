@@ -127,6 +127,19 @@ try {
     assert.ok(uris.includes("my%20dir/d%20%C3%A9.js"));
   });
 
+  test("large binary files do not use up the text limit", () => {
+    const repo = folder("binaries", { "z.js": line(61) });
+    for (let i = 0; i < 65; i++) { // 130 MiB, sorted before z.js; empty space takes no room on disk
+      const file = path.join(repo, `image-${i}.bin`);
+      fs.writeFileSync(file, "");
+      fs.truncateSync(file, 2 * 1024 * 1024);
+    }
+    const r = run(repo, scan);
+    assert.deepEqual(files(r), ["z.js"]);
+    assert.equal(r.report.stats.skippedBinary, 65);
+    assert.equal(r.report.stats.truncated, false);
+  });
+
   test("the repository's own config can exclude files, and the report says so", () => {
     const repo = folder("config", { "a.js": line(41), "fixtures/b.js": line(42), "config/helix.config.json": '{"scan":{"exclude_globs":["fixtures/**"]}}' });
     const r = run(repo, scan);
