@@ -12,7 +12,8 @@ on:
         default: sensitive
 permissions:
   contents: read
-  security-events: write
+  actions: read          # codeql-action status reporting (GET workflow run)
+  security-events: write # SARIF → Code Scanning
 jobs:
   helix:
     uses: Infinitode/helix-workflows/.github/workflows/helix-secrets-reusable.yml@main

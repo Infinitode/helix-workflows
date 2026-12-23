@@ -34,6 +34,7 @@ jobs:
   helix:
     permissions:
       contents: read
+      actions: read            # codeql-action status reporting
       security-events: write   # SARIF → Code Scanning
       pull-requests: write     # PR comment
     uses: Infinitode/helix-workflows/.github/workflows/helix-secrets-reusable.yml@main
@@ -67,8 +68,22 @@ host a fork).
 | `helix_ref` | string | caller's pinned ref | Override central scanner ref |
 
 Secret: `token` (optional) — a PAT used to check out the scanner repo and as
-`GITHUB_TOKEN`. Unneeded while this repo is public (the caller token suffices);
-required if you fork `helix-workflows` as a *private* repo.
+`GITHUB_TOKEN`. Unneeded when the scanner repo is public (the caller token
+suffices) or when the token's access already includes it.
+
+> **This repo is currently private.** The caller `GITHUB_TOKEN` is scoped to
+> the caller repo, so consumers outside Infinitode / without access to
+> `Infinitode/helix-workflows` must pass a PAT that can read it:
+>
+> ```yaml
+>     uses: Infinitode/helix-workflows/.github/workflows/helix-secrets-reusable.yml@main
+>     secrets:
+>       token: ${{ secrets.HELIX_WORKFLOWS_TOKEN }}
+> ```
+>
+> (store a PAT under the consumer secret name `HELIX_WORKFLOWS_TOKEN`), or
+> make `helix-workflows` public for the zero-config one-liner. The drop-in
+> workflow accepts the same secret name.
 
 ## Permissions
 
@@ -77,6 +92,7 @@ The reusable workflow requests the minimum:
 ```yaml
 permissions:
   contents: read
+  actions: read            # codeql-action status reporting (GET workflow run)
   security-events: write   # SARIF → Code Scanning
   pull-requests: write     # PR comment
 ```

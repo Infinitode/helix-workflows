@@ -25,6 +25,7 @@ jobs:
   helix:
     permissions:
       contents: read
+      actions: read            # codeql-action status reporting
       security-events: write   # SARIF → Code Scanning
       pull-requests: write     # PR comment
     uses: Infinitode/helix-workflows/.github/workflows/helix-secrets-reusable.yml@main
@@ -106,7 +107,7 @@ docs/workflow-guide.md                         # hosting, inputs, gating, troubl
 
 - Scanner runs entirely in the GitHub Actions runner — **no source upload to Infinitode**.
 - SARIF and artifacts contain only masked previews; raw values are never emitted.
-- This repo is public, so the default caller `GITHUB_TOKEN` can check it out. If you fork it privately, pass a PAT as the reusable workflow's `token` secret.
+- **Access:** this repo is currently **private**. Consumers inside Infinitode with repo access can use the one-liner as-is (org token settings permitting). Consumer repos elsewhere — or anyone without access to this repo — must either have this repo made public, or pass a PAT with access to it as the reusable workflow's `token` secret (see [`docs/workflow-guide.md`](docs/workflow-guide.md)).
 - SARIF is advisory — treat as triage, not ground truth.
 
 ---

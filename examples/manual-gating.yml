@@ -15,8 +15,9 @@ on:
         default: balanced
 permissions:
   contents: read
-  security-events: write
-  pull-requests: write
+  actions: read          # codeql-action status reporting (GET workflow run)
+  security-events: write # SARIF → Code Scanning
+  pull-requests: write   # PR comment
 jobs:
   helix:
     uses: Infinitode/helix-workflows/.github/workflows/helix-secrets-reusable.yml@main
