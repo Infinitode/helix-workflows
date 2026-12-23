@@ -292,12 +292,10 @@ if (wantSummary){
   if (summaryPath){
     try {
       const md = [
-        `### 🔒 Helix Secrets — ${preset} — ${findings.length} findings (${high} High, ${review} Review)`,
+        `### Helix Secrets — ${preset} — ${findings.length} findings (${high} High, ${review} Review)`,
         ``,
-        `> Advisory-only. Masked. No findings ≠ clean. Human review required.`,
-        ``,
-        `Scanned **${filesScanned}** files. Thresholds: Review ≥ ${T.review}, High ≥ ${T.high}.`,
-        high>0 ? `\n⚠️ **${high} High** — prioritize review before merge.\n` : ``,
+        `Advisory-only, masked, no findings ≠ clean. Scanned **${filesScanned}** files (Review ≥ ${T.review}, High ≥ ${T.high}).`,
+        high>0 ? `\n**${high} High — prioritize review before merge.**\n` : ``,
         findings.length ? `\n<details><summary>Findings (masked)</summary>\n\n| Band | Location | Reason | Preview | Score |\n|---|---|---|---|` : ``,
         ...findings.slice(0,100).map(f=> `| ${f.band} | \`${f.file}:${f.line}\` | ${f.reason} | \`${f.previewMasked}\` | ${f.score} |`),
         findings.length ? `\n</details>` : ``,
