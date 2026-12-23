@@ -31,7 +31,6 @@ jobs:
     uses: Infinitode/helix-workflows/.github/workflows/helix-secrets-reusable.yml@v1
     with:
       preset: balanced
-    secrets: inherit
 ```
 
 Commit. Done — it runs on every push to `main`/`master` and every pull request.
@@ -81,7 +80,6 @@ jobs:
     uses: Infinitode/helix-workflows/.github/workflows/helix-secrets-reusable.yml@v1
     with:
       preset: balanced
-    secrets: inherit
 ```
 
 **2. Open a pull request that touches a secret.** The bot comments a masked, line-by-line diff so you can jump straight to the offending line:
@@ -131,7 +129,7 @@ The same canonical model also runs in the interactive workbench — **https://in
 Run it locally (Node ≥ 18):
 
 ```bash
-npm ci            # installs onnxruntime-node from the lockfile
+npm ci --ignore-scripts  # installs onnxruntime-node from the lockfile (as the workflow does)
 node scripts/scan.mjs --preset balanced --summary
 # SARIF + redacted JSON:
 node scripts/scan.mjs --preset strict --format sarif --output helix.sarif --redacted-json helix.redacted.json
