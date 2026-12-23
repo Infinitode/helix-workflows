@@ -8,7 +8,7 @@ jobs:
   call-helix:
     uses: ./.github/workflows/helix-secrets-reusable.yml
     with:
-      preset: balanced
+      preset: strict
     permissions:
       contents: read
       pull-requests: write
