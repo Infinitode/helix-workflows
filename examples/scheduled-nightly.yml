@@ -4,12 +4,6 @@ on:
   schedule:
     - cron: "0 3 * * *"  # 03:00 UTC
   workflow_dispatch:
-    inputs:
-      preset:
-        description: Preset
-        type: choice
-        options: [balanced, strict, sensitive]
-        default: sensitive
 permissions:
   contents: read
   actions: read          # codeql-action status reporting (GET workflow run)
@@ -19,7 +13,5 @@ jobs:
   helix:
     uses: Infinitode/helix-workflows/.github/workflows/helix-secrets-reusable.yml@v1
     with:
-      preset: ${{ inputs.preset || 'sensitive' }}
-      upload_sarif: true
+      preset: sensitive
       comment_pr: false
-    secrets: inherit

@@ -24,4 +24,3 @@ jobs:
     with:
       preset: ${{ inputs.preset || 'balanced' }}
       fail_on_high: true
-    secrets: inherit

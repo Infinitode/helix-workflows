@@ -1,7 +1,7 @@
 # Minimal consumer — reference the reusable workflow from any repo.
 # Copy to .github/workflows/helix-secrets.yml in the consumer repo. That's it:
 # the scanner is checked out at runtime from Infinitode/helix-workflows at the
-# ref pinned below (@main here; pin @v1 or a SHA for a frozen scanner version).
+# ref pinned below (@v1 here; pin a full SHA for an immutable scanner version).
 
 name: Helix Secrets
 on:
@@ -20,4 +20,3 @@ jobs:
     uses: Infinitode/helix-workflows/.github/workflows/helix-secrets-reusable.yml@v1
     with:
       preset: balanced
-    secrets: inherit

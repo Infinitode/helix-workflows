@@ -48,7 +48,6 @@ jobs:
     uses: Infinitode/helix-workflows/.github/workflows/helix-secrets-reusable.yml@v1
     with:
       preset: balanced     # strict | balanced | sensitive
-    secrets: inherit
 ```
 
 That's it. No scanner files, no tokens, no setup. Ready-made variants:
@@ -79,10 +78,19 @@ host a fork).
 Secret: `token` (optional) — a PAT used to check out the scanner repo. Unneeded when the scanner repo is public (the caller token
 suffices) or when the token's access already includes it.
 
+Don't use `secrets: inherit` in the caller: the workflow needs no caller
+secrets — the scanner checkout uses the default caller token, and inheriting
+would expose all of your repository's secrets to a third-party workflow for
+no benefit. Pass only the explicit `token` secret, and only for a private
+copy.
+
 > **This repo is public**, so the default caller `GITHUB_TOKEN` can check it
 > out — the one-liner needs no PAT. Only if you fork `helix-workflows` as a
 > *private* repo (or your org restricts cross-repo checkout) must consumers
-> pass a PAT that can read your fork:
+> pass a PAT that can read your fork. For a private fork, first allow
+> other repositories to use its workflows (**Settings → Actions → General →
+> Access** in the fork), and make sure the ref you pin (such as `v1`) exists
+> there:
 >
 > ```yaml
 >     uses: Infinitode/helix-workflows/.github/workflows/helix-secrets-reusable.yml@v1
@@ -187,7 +195,7 @@ consumer setup and the expected PR comment is in the README ("Demo").
 ## Reproducing locally
 
 ```bash
-npm ci   # onnxruntime-node from the lockfile
+npm ci --ignore-scripts   # onnxruntime-node from the lockfile (as the workflow does)
 node scripts/scan.mjs --preset balanced --summary
 npm test # scorer vectors, parity with the experiment, behaviour of both scanners
 ```
