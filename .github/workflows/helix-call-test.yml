@@ -9,7 +9,7 @@ jobs:
     uses: ./.github/workflows/helix-secrets-reusable.yml
     with:
       preset: balanced
-      helix_ref: "6ec4211"
+      helix_ref: "6ec4211daa8923d7653a5657090d54dc0faca002"
     permissions:
       contents: read
       pull-requests: write
