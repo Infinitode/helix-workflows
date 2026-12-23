@@ -1,0 +1,5 @@
+# Helix Secrets scan outputs
+helix.sarif
+helix.redacted.json
+# Scanner checkout used by the workflows at runtime
+.helix-secrets/

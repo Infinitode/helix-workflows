@@ -1,0 +1,41 @@
+{
+  "model": "helix-secrets",
+  "version": "1.0.0",
+  "feature_count": 50,
+  "onnx_file": "model.onnx",
+  "rules_file": "rules.json",
+  "default_preset": "balanced",
+  "presets": {
+    "strict": { "review_threshold": 0.78, "high_threshold": 0.86, "description": "Minimum-noise, 1.0.0-rc.1 thresholds" },
+    "balanced": { "review_threshold": 0.32, "high_threshold": 0.7, "description": "Default — frozen S1-S6 gates" },
+    "sensitive": { "review_threshold": 0.28, "high_threshold": 0.7, "description": "Broader audit/hunt" }
+  },
+  "bands": {
+    "Low": { "max_score": 0.32, "action": "Suppress" },
+    "Medium": { "min_score": 0.32, "max_score": 0.7, "action": "Analyst review" },
+    "High": { "min_score": 0.7, "action": "Immediate triage" }
+  },
+  "scan": {
+    "exclude_globs": [
+      "node_modules/**", ".git/**", "dist/**", "build/**", ".next/**", ".nuxt/**",
+      "vendor/**", "coverage/**", "*.min.js", "*.min.css", "**/*.map",
+      "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "helix.sarif", "helix.redacted.json",
+      ".helix-secrets/**", "helix-secrets-workflow/**"
+    ],
+    "max_file_bytes": 1048576,
+    "binary_skip": true
+  },
+  "redaction_policy": "Mask values to first 4 + last 2 + length; PEM headers redacted; reveal only on explicit local toggle.",
+  "reason_codes": [
+    "PEM_PRIVATE_KEY_HEADER",
+    "PROVIDER_TOKEN_SIGNATURE",
+    "VALID_TOKEN_CRC32_CHECKSUM",
+    "STRUCTURED_JWT_TOKEN",
+    "URL_OR_BASIC_AUTH_CREDENTIAL",
+    "NORMALIZED_OBFUSCATION_OR_CONCAT",
+    "SENSITIVE_ASSIGNMENT_CONTEXT",
+    "HIGH_SHANNON_ENTROPY_VALUE",
+    "FIXTURE_OR_TEMPLATE_CONTEXT_DOWNGRADE"
+  ],
+  "disclaimer": "Advisory-only. No findings ≠ clean. Human review required. Source never leaves the runner."
+}
