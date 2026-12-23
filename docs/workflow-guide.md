@@ -153,6 +153,24 @@ to use it, with different access:
 
 No GitHub token beyond the defaults in the examples is needed for either path.
 
+## Reading results: line-by-line diffs
+
+Every finding carries a masked diff snippet — the flagged line plus two
+lines of context on each side — so reviewers can jump straight to the exact
+line without opening the workbench:
+
+- **PR comment:** first 10 findings, one ```` ```diff ```` block each
+  (`-` marks the flagged line, line numbers included).
+- **Job summary** (workflow run page): first 25 findings, same format.
+- **SARIF:** the flagged (masked) line is attached as the region snippet, so
+  Code Scanning alerts show the exact location.
+
+Masking is applied *inside* snippets: every candidate span on the shown
+lines — including matches on context lines — is replaced with its masked
+preview (`first4…last2 (len N)`), and lines are truncated. Raw secret values
+never appear in comments, summaries, SARIF, or artifacts. A demo of the
+consumer setup and the expected PR comment is in the README ("Demo").
+
 ## Reproducing locally
 
 ```bash

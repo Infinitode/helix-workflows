@@ -54,9 +54,54 @@ Alternatives:
 2. Installs `onnxruntime-node` (`npm ci` from the locked scanner checkout, with a heuristic-proxy fallback if install fails) and runs `scripts/scan.mjs` — file enumeration → reference preprocessor (108 formats, evasion normalizers) → ONNX 50-feature scoring → banding
 3. Uploads `helix.sarif` to **Code Scanning** (Security → Code scanning alerts)
 4. Uploads `helix.redacted.json` + SARIF as a workflow artifact (14 days)
-5. Comments a masked summary on PRs (idempotent, never posts secrets)
+5. Comments a masked summary on PRs (idempotent, never posts secrets) with line-by-line diff snippets showing exactly where each finding is (`-` marks the flagged line, ±2 context lines, secret values masked in place)
 
-All values are redacted to `first4…last2 (len)` — the action never logs raw candidates.
+All values are redacted to `first4…last2 (len)` — the action never logs raw candidates, including inside diff snippets.
+
+## Demo
+
+**1. Add this one file to your repo** as `.github/workflows/helix-secrets.yml`:
+
+```yaml
+name: Helix Secrets
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  helix:
+    permissions:
+      contents: read
+      actions: read            # codeql-action status reporting
+      security-events: write   # SARIF → Code Scanning
+      pull-requests: write     # PR comment
+    uses: Infinitode/helix-workflows/.github/workflows/helix-secrets-reusable.yml@main
+    with:
+      preset: balanced
+    secrets: inherit
+```
+
+**2. Open a pull request that touches a secret.** The bot comments a masked, line-by-line diff so you can jump straight to the offending line:
+
+> ### Helix Secrets — Advisory Triage (preset: **balanced**)
+>
+> **1** findings — **1 High**, **0 Review** — across **48** files.
+> **1 High — prioritize review before merge.**
+>
+> #### `src/config.js:6` — High · SENSITIVE_ASSIGNMENT_CONTEXT · score 0.993
+>
+> ```diff
+>   4 const timeoutMs = 5000;
+>   5 const maxRetries = 3;
+> - 6 const api_key = "xK9f…cX (len 27)";
+>   7
+>   8 export function buildClient() {
+> ```
+>
+> Advisory only, masked, no findings ≠ clean. Secret values are masked in snippets above (`- ` = flagged line). Details: Code scanning alerts / `helix-secrets-redacted` artifact. [Workbench](https://infinitode.netlify.app/experiments/helix-secrets/)
+
+**3. Fix it and re-push.** Rotate the flagged secret (removing it from the file isn't enough if it was ever committed), replace it with an env var/secret store, and push again — the comment updates in place. The PR comment shows the first 10 findings; the job summary shows the first 25 with diffs; Code Scanning alerts and the `helix-secrets-redacted` artifact contain every finding. More variants: [`examples/`](examples/).
 
 ## Presets
 

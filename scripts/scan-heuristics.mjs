@@ -153,6 +153,20 @@ function maskValue(v){
   if (s.length <= 8) return `${s[0]||""}*** (len ${s.length})`;
   return `${s.slice(0,4)}…${s.slice(-2)} (len ${s.length})`;
 }
+// Masked diff snippet: target line ±2 context lines, match span on the target
+// line (and any literal repeats of the value elsewhere) replaced by the masked
+// preview — never raw values. Lines truncated to keep output concise.
+function buildSnippet(lines, li, start, value, preview){
+  const out = [];
+  for (let idx = Math.max(0, li - 2); idx <= Math.min(lines.length - 1, li + 2); idx++) {
+    let text = lines[idx];
+    if (idx === li) text = text.slice(0, start) + preview + text.slice(start + value.length);
+    else if (value) text = text.split(value).join(preview);
+    if (text.length > 220) text = text.slice(0, 217) + "…";
+    out.push({ n: idx + 1, text, target: idx === li });
+  }
+  return out;
+}
 function isBinary(buf){
   // null byte heuristic
   for(let i=0;i<Math.min(buf.length, 1024);i++) if(buf[i]===0) return true;
@@ -180,6 +194,7 @@ function bandFor(score){
 const files = resolveRoots();
 let filesScanned = 0;
 let findings = [];
+const allMatches = []; // every regex match (incl. suppressed) — used to mask snippet context lines
 
 for (const f of files){
   let content;
@@ -198,6 +213,7 @@ for (const f of files){
       let m;
       while ((m = pat.re.exec(line)) !== null){
         const value = m[0].slice(0, 500);
+        allMatches.push({ value, preview: maskValue(value) });
         const sc = scoreMatch({ ...pat, value }, line, f.rel);
         const band = bandFor(sc);
         if (band === "Low") continue; // suppressed
@@ -210,6 +226,7 @@ for (const f of files){
           reason: pat.reason,
           pattern: pat.id,
           previewMasked: maskValue(value),
+          snippet: buildSnippet(lines, li, m.index, value, maskValue(value)),
         });
         if (m[0].length === 0) pat.re.lastIndex++;
       }
@@ -225,6 +242,21 @@ for (const f of files){
     if (seen.has(k)) return false;
     seen.add(k); return true;
   });
+}
+
+// Mask every matched value everywhere in snippet lines (context lines can
+// contain other matches — emitted or suppressed — not just this finding's).
+{
+  const unique = [...new Map(allMatches.filter(m => m.value).map(m => [m.value, m.preview])).entries()]
+    .map(([value, preview]) => ({ value, preview }))
+    .sort((a, b) => b.value.length - a.value.length);
+  for (const f of findings) {
+    for (const l of f.snippet || []) {
+      for (const m of unique) {
+        if (l.text.includes(m.value)) l.text = l.text.split(m.value).join(m.preview);
+      }
+    }
+  }
 }
 
 // ── SARIF ──
@@ -248,7 +280,7 @@ function toSarif(findings){
         ruleId: "HS001",
         level: f.band === "High" ? "error" : "warning",
         message: { text: `[${f.band}] ${f.file}:${f.line} — ${f.reason} (${f.pattern}) score ${f.score.toFixed(3)} — ${f.previewMasked}` },
-        locations: [{ physicalLocation:{ artifactLocation:{ uri: f.file }, region:{ startLine: f.line, startColumn: f.col || 1 } } }],
+        locations: [{ physicalLocation:{ artifactLocation:{ uri: f.file }, region:{ startLine: f.line, startColumn: f.col || 1, ...(f.snippet?.find(l=>l.target)?.text ? { snippet:{ text: f.snippet.find(l=>l.target).text } } : {}) } } }],
         properties: { band: f.band, preset, reason: f.reason, tags:["security","advisory"] }
       }))
     }]
@@ -293,14 +325,21 @@ if (wantSummary){
   const summaryPath = process.env.GITHUB_STEP_SUMMARY;
   if (summaryPath){
     try {
+      const diffBlocks = findings.slice(0, 25).map(f => [
+        `\n#### \`${f.file}:${f.line}\` — ${f.band} · ${f.reason} · score ${f.score}`,
+        "",
+        "```diff",
+        ...(f.snippet?.length ? f.snippet : [{ n: f.line, text: f.previewMasked, target: true }]).map(l => `${l.target ? "-" : " "} ${l.n} ${l.text}`),
+        "```",
+      ].join("\n"));
       const md = [
         `### Helix Secrets — ${preset} — ${findings.length} findings (${high} High, ${review} Review)`,
         ``,
         `Advisory-only, masked, no findings ≠ clean. Scanned **${filesScanned}** files (Review ≥ ${T.review}, High ≥ ${T.high}).`,
+        findings.length ? `Secret values are masked in the snippets below — \`- \` marks the flagged line.` : ``,
         high>0 ? `\n**${high} High — prioritize review before merge.**\n` : ``,
-        findings.length ? `\n<details><summary>Findings (masked)</summary>\n\n| Band | Location | Reason | Preview | Score |\n|---|---|---|---|` : ``,
-        ...findings.slice(0,100).map(f=> `| ${f.band} | \`${f.file}:${f.line}\` | ${f.reason} | \`${f.previewMasked}\` | ${f.score} |`),
-        findings.length ? `\n</details>` : ``,
+        ...diffBlocks,
+        findings.length > 25 ? `\n… and ${findings.length - 25} more — see SARIF artifact for all findings.` : ``,
       ].filter(Boolean).join("\n");
       fs.appendFileSync(summaryPath, md + "\n");
     } catch {}

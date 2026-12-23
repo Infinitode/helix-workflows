@@ -165,6 +165,31 @@ function positionAt(text, start, fallbackLine) {
   const col = start - prefix.lastIndexOf("\n");
   return { line, col: Math.max(1, col) };
 }
+// Masked diff snippet: target line ±2 context lines, every candidate span on
+// those lines replaced by its masked preview (never raw values). Lines are
+// truncated so comments/artifacts stay small and quick to scan.
+function buildSnippet(content, lineStarts, targetLineIdx, allCands) {
+  const lines = content.split("\n");
+  const from = Math.max(0, targetLineIdx - 2);
+  const to = Math.min(lines.length - 1, targetLineIdx + 2);
+  const out = [];
+  for (let idx = from; idx <= to; idx++) {
+    const ls = lineStarts[idx] ?? 0;
+    const le = idx + 1 < lineStarts.length ? lineStarts[idx + 1] - 1 : content.length;
+    let text = content.slice(ls, le).replace(/\r$/, "");
+    const spans = (allCands || [])
+      .filter(c => typeof c?.start === "number" && typeof c?.end === "number" && c.start < le && c.end > ls)
+      .sort((a, b) => b.start - a.start);
+    for (const c of spans) {
+      const s = Math.max(c.start, ls) - ls;
+      const e = Math.min(c.end, le) - ls;
+      if (e > s) text = text.slice(0, s) + maskValue(c.value) + text.slice(e);
+    }
+    if (text.length > 220) text = text.slice(0, 217) + "…";
+    out.push({ n: idx + 1, text, target: idx === targetLineIdx });
+  }
+  return out;
+}
 function positiveProbabilities(out, count) {
   // Model outputs: label [1,*] + probabilities [n,2]; positive class is index 1.
   const probs = out.probabilities || out[Object.keys(out).find(k => k !== "label")];
@@ -186,6 +211,9 @@ for (const f of files) {
     content = buf.toString("utf8");
   } catch { continue; }
   filesScanned++;
+
+  const lineStarts = [0];
+  for (let i = 0; i < content.length; i++) if (content[i] === "\n") lineStarts.push(i + 1);
 
   let candidates = [];
   try { candidates = prep.extractCandidates(content, f.rel) || []; } catch (e) { console.warn(`[helix] extractCandidates failed for ${f.rel}: ${e.message}`); continue; }
@@ -226,6 +254,7 @@ for (const f of files) {
       reason: reasons[0] || "SENSITIVE_ASSIGNMENT_CONTEXT",
       pattern: c.pattern || c.id || "candidate",
       previewMasked: maskValue(c.value),
+      snippet: buildSnippet(content, lineStarts, pos.line - 1, candidates),
     });
   }
 }
@@ -261,7 +290,7 @@ function toSarif(findings) {
         ruleId: "HS001",
         level: f.band === "High" ? "error" : "warning",
         message: { text: `[${f.band}] ${f.file}:${f.line} — ${f.reason} score ${f.score.toFixed(3)} (p=${f.prob}) — ${f.previewMasked}` },
-        locations: [{ physicalLocation: { artifactLocation: { uri: f.file }, region: { startLine: f.line, startColumn: f.col || 1 } } }],
+        locations: [{ physicalLocation: { artifactLocation: { uri: f.file }, region: { startLine: f.line, startColumn: f.col || 1, ...(f.snippet?.find(l => l.target)?.text ? { snippet: { text: f.snippet.find(l => l.target).text } } : {}) } } }],
         properties: { band: f.band, preset: presetArg, reason: f.reason, tags: ["security", "advisory"] }
       }))
     }]
@@ -304,14 +333,21 @@ if (wantSummary) {
   const summaryPath = process.env.GITHUB_STEP_SUMMARY;
   if (summaryPath) {
     try {
+      const diffBlocks = findings.slice(0, 25).map(f => [
+        `\n#### \`${f.file}:${f.line}\` — ${f.band} · ${f.reason} · score ${f.score}`,
+        "",
+        "```diff",
+        ...(f.snippet?.length ? f.snippet : [{ n: f.line, text: f.previewMasked, target: true }]).map(l => `${l.target ? "-" : " "} ${l.n} ${l.text}`),
+        "```",
+      ].join("\n"));
       const md = [
         `### Helix Secrets — ${presetArg} — ${findings.length} findings (${high} High, ${review} Review)`,
         ``,
         `Advisory-only, masked, no findings ≠ clean. Scanned **${filesScanned}** files (Review ≥ ${T.review}, High ≥ ${T.high}; ONNX: ${ortAvailable ? "yes" : "heuristic proxy"}).`,
+        findings.length ? `Secret values are masked in the snippets below — \`- \` marks the flagged line.` : ``,
         high > 0 ? `\n**${high} High — prioritize review before merge.**\n` : ``,
-        findings.length ? `\n<details><summary>Findings (masked)</summary>\n\n| Band | Location | Reason | Preview | Score |\n|---|---|---|---|` : ``,
-        ...findings.slice(0, 100).map(f => `| ${f.band} | \`${f.file}:${f.line}\` | ${f.reason} | \`${f.previewMasked}\` | ${f.score} |`),
-        findings.length ? `\n</details>` : ``,
+        ...diffBlocks,
+        findings.length > 25 ? `\n… and ${findings.length - 25} more — see SARIF artifact for all findings.` : ``,
       ].filter(Boolean).join("\n");
       fs.appendFileSync(summaryPath, md + "\n");
     } catch {}

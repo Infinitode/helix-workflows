@@ -56,6 +56,12 @@ try {
   assert.equal(sarif.version, "2.1.0");
   assert.equal(sarif.runs[0].tool.driver.name, "Helix Secrets");
   assert.equal(sarif.runs[0].results.length, redacted.findings.length);
+  const first = redacted.findings[0];
+  assert.ok(Array.isArray(first.snippet) && first.snippet.length >= 1, "finding carries a diff snippet");
+  const targetLine = first.snippet.find(l => l.target);
+  assert.ok(targetLine && targetLine.n === first.line, "snippet target is the flagged line");
+  assert.ok(targetLine.text.includes("…"), `snippet target line should contain the masked preview, got: ${targetLine.text}`);
+  assert.ok(sarif.runs[0].results[0].locations[0].physicalLocation.region.snippet?.text?.includes("…"), "SARIF region carries masked snippet");
   for (const r of sarif.runs[0].results) {
     assert.ok(r.locations[0].physicalLocation.region.startLine >= 1, "SARIF startLine >= 1");
   }
@@ -77,6 +83,7 @@ try {
   assert.equal(runHeur.status, 0, `heuristic scanner exit=${runHeur.status}\n${runHeur.stdout}\n${runHeur.stderr}`);
   const heur = readJson(path.join(tmp, "heur.redacted.json"));
   assert.ok(heur.findings.length >= 1, `heuristics: expected >=1 finding, got ${heur.findings.length}`);
+  assert.ok(Array.isArray(heur.findings[0].snippet) && heur.findings[0].snippet.length >= 1, "heuristics finding carries a diff snippet");
   const heurRaw = fs.readFileSync(path.join(tmp, "heur.sarif"), "utf8") + fs.readFileSync(path.join(tmp, "heur.redacted.json"), "utf8");
   assert.ok(!heurRaw.includes(awsLike) && !heurRaw.includes(apiSecret), "heuristics raw token leaked");
   console.log(`  ok   heuristic fallback: ${heur.findings.length} finding(s), masked`);
