@@ -1,0 +1,37 @@
+{
+  "model": "helix-secrets",
+  "version": "1.0.0",
+  "feature_count": 50,
+  "onnx_file": "model/model.onnx",
+  "rules_file": "model/rules.json",
+  "model_config_file": "model/config.json",
+  "default_preset": "balanced",
+  "presets": {
+    "strict": { "review_threshold": 0.78, "high_threshold": 0.86, "description": "Minimum-noise, 1.0.0-rc.1 thresholds" },
+    "balanced": { "review_threshold": 0.32, "high_threshold": 0.7, "description": "Default — frozen S1-S6 gates" },
+    "sensitive": { "review_threshold": 0.28, "high_threshold": 0.7, "description": "Broader audit/hunt" }
+  },
+  "bands": {
+    "Low": { "max_score": 0.32, "action": "Suppress" },
+    "Medium": { "min_score": 0.32, "max_score": 0.7, "action": "Analyst review" },
+    "High": { "min_score": 0.7, "action": "Immediate triage" }
+  },
+  "scan": {
+    "exclude_globs": [],
+    "max_file_bytes": 2097152,
+    "binary_skip": true
+  },
+  "redaction_policy": "Values of 16 characters or more show first 4 + last 2 + length; shorter values show only their length.",
+  "reason_codes": [
+    "PEM_PRIVATE_KEY_HEADER",
+    "PROVIDER_TOKEN_SIGNATURE",
+    "VALID_TOKEN_CRC32_CHECKSUM",
+    "STRUCTURED_JWT_TOKEN",
+    "URL_OR_BASIC_AUTH_CREDENTIAL",
+    "NORMALIZED_OBFUSCATION_OR_CONCAT",
+    "SENSITIVE_ASSIGNMENT_CONTEXT",
+    "HIGH_SHANNON_ENTROPY_VALUE",
+    "FIXTURE_OR_TEMPLATE_CONTEXT_DOWNGRADE"
+  ],
+  "disclaimer": "Advisory-only. No findings ≠ clean. Human review required. Source never leaves the runner."
+}

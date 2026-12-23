@@ -1,0 +1,27 @@
+# Gating example — block merge when High findings exist
+# Requires the branch protection "Require status checks" to reference this check
+# (for a caller job `helix` using the reusable workflow, the check is reported
+# as "helix / Helix Secrets Triage").
+
+name: Helix Secrets
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      preset:
+        description: Preset
+        type: choice
+        options: [balanced, strict, sensitive]
+        default: balanced
+permissions:
+  contents: read
+  actions: read          # codeql-action status reporting (GET workflow run)
+  security-events: write # SARIF → Code Scanning
+  pull-requests: write   # PR comment
+jobs:
+  helix:
+    uses: Infinitode/helix-workflows/.github/workflows/helix-secrets-reusable.yml@main
+    with:
+      preset: ${{ inputs.preset || 'balanced' }}
+      fail_on_high: true
+    secrets: inherit

@@ -1,0 +1,25 @@
+# Nightly full-repo audit — useful alongside push/PR triage
+name: Helix Secrets (Nightly)
+on:
+  schedule:
+    - cron: "0 3 * * *"  # 03:00 UTC
+  workflow_dispatch:
+    inputs:
+      preset:
+        description: Preset
+        type: choice
+        options: [balanced, strict, sensitive]
+        default: sensitive
+permissions:
+  contents: read
+  actions: read          # codeql-action status reporting (GET workflow run)
+  security-events: write # SARIF → Code Scanning
+  pull-requests: write   # unused here, but the run cannot start without it
+jobs:
+  helix:
+    uses: Infinitode/helix-workflows/.github/workflows/helix-secrets-reusable.yml@main
+    with:
+      preset: ${{ inputs.preset || 'sensitive' }}
+      upload_sarif: true
+      comment_pr: false
+    secrets: inherit

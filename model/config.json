@@ -1,0 +1,124 @@
+{
+  "model": "helix-secrets",
+  "version": "1.0.0",
+  "release_stage": "initial_release",
+  "onnx_file": "model.onnx",
+  "rules_file": "rules.json",
+  "opset": 15,
+  "precision": "fp32",
+  "feature_count": 50,
+  "feature_names": [
+    "len_chars",
+    "log_len",
+    "shannon_entropy",
+    "norm_entropy",
+    "upper_ratio",
+    "lower_ratio",
+    "digit_ratio",
+    "special_ratio",
+    "hex_char_ratio",
+    "is_pure_hex",
+    "char_class_count",
+    "unique_char_ratio",
+    "max_repeat_run_ratio",
+    "sequential_step_ratio",
+    "char_transition_ratio",
+    "vowel_ratio_alpha",
+    "has_strong_vendor_prefix",
+    "has_medium_vendor_prefix",
+    "is_valid_jwt_structure",
+    "is_pem_private_key",
+    "is_public_key_or_cert",
+    "is_uuid_format",
+    "is_hash_digest_context",
+    "is_data_uri_or_asset",
+    "is_placeholder_or_example",
+    "is_url_userinfo_cred",
+    "was_evasion_normalized",
+    "is_unkeyed_bare_token",
+    "key_has_secret_word",
+    "key_has_password_word",
+    "key_has_nonsecret_word",
+    "line_has_auth_header",
+    "file_is_test_or_fixture",
+    "file_is_crypto_vector",
+    "file_is_lock_or_minified",
+    "file_is_config_or_env",
+    "window_hex_peer_count",
+    "camel_or_ident_score",
+    "digit_letter_mix_ratio",
+    "prefix_test_or_sandbox",
+    "base64_trigger_decoded",
+    "uppercase_key_assignment",
+    "value_in_quotes",
+    "human_password_likeness",
+    "in_base64_block",
+    "line_length_uniformity",
+    "json_key_class",
+    "has_valid_token_checksum",
+    "repeated_in_doc_count",
+    "window_fixture_marker_hits"
+  ],
+  "default_preset": "balanced",
+  "presets": {
+    "strict": {
+      "review_threshold": 0.78,
+      "high_threshold": 0.86,
+      "description": "Minimum-noise preset preserving 1.0.0-rc.1 thresholds (Review >= 0.78, High >= 0.86)."
+    },
+    "balanced": {
+      "review_threshold": 0.32,
+      "high_threshold": 0.7,
+      "description": "Default triage preset calibrated on dev against frozen S1-S6 gates (Review >= 0.32, High >= 0.70)."
+    },
+    "sensitive": {
+      "review_threshold": 0.28,
+      "high_threshold": 0.7,
+      "description": "Broader audit/hunt preset for deeper manual review (Review >= 0.28, High >= 0.70)."
+    }
+  },
+  "bands": {
+    "Low": {
+      "max_score": 0.32,
+      "action": "Suppress"
+    },
+    "Medium": {
+      "min_score": 0.32,
+      "max_score": 0.7,
+      "action": "Analyst review (includes test/fixture downgrades)"
+    },
+    "High": {
+      "min_score": 0.7,
+      "action": "Immediate triage candidate (multi-signal confirmed)"
+    },
+    "PossiblePassword": {
+      "enabled": false
+    }
+  },
+  "post_score_guards": {
+    "suppress_public_keys_certs_uuids_digests_assets_placeholders": true,
+    "suppress_invalid_crc32_40char_github_npm_tokens": true,
+    "suppress_pure_crypto_test_vectors": true,
+    "suppress_nonprefixed_fixture_markers_cap_prefixed_at_review": true,
+    "multi_signal_high_confirmation_outside_test_paths": true
+  },
+  "redaction_policy": "Always mask candidate values by default (first 4 and last 2 characters + length; PEM headers redacted); reveal only on explicit local analyst toggle.",
+  "validated_reason_codes": [
+    "PEM_PRIVATE_KEY_HEADER",
+    "PROVIDER_TOKEN_SIGNATURE",
+    "VALID_TOKEN_CRC32_CHECKSUM",
+    "STRUCTURED_JWT_TOKEN",
+    "URL_OR_BASIC_AUTH_CREDENTIAL",
+    "NORMALIZED_OBFUSCATION_OR_CONCAT",
+    "SENSITIVE_ASSIGNMENT_CONTEXT",
+    "HIGH_SHANNON_ENTROPY_VALUE",
+    "FIXTURE_OR_TEMPLATE_CONTEXT_DOWNGRADE"
+  ],
+  "scope_exclusions": [
+    "non_normalizable_runtime_evasion_reversed_or_split_across_files",
+    "binary_keystores_or_password_vaults",
+    "low_entropy_human_chosen_passwords_possible_password_disabled"
+  ],
+  "tier": "Beta/Preview",
+  "tier_basis": "fresh_sealed_s1_s2_s3_s4_s6"
+}
