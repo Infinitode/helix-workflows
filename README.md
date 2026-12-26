@@ -49,6 +49,28 @@ Alternatives:
 - **Drop-in file** — copy [`.github/workflows/helix-secrets.yml`](.github/workflows/helix-secrets.yml) (in this repo) into your repo at the same path when you want triggers/permissions defined in-file.
 - **Examples** — [`examples/push-pr-consumer.yml`](examples/push-pr-consumer.yml), [`examples/manual-gating.yml`](examples/manual-gating.yml), [`examples/scheduled-nightly.yml`](examples/scheduled-nightly.yml).
 
+## GitHub Action (Marketplace)
+
+Helix Secrets is also available as a composite GitHub Action. Add it as a step after checkout, in any workflow:
+
+```yaml
+permissions:
+  contents: read
+  security-events: write   # only if upload-sarif is true
+
+steps:
+  - uses: actions/checkout@v5
+
+  - uses: Infinitode/helix-workflows@v1
+    with:
+      preset: balanced
+      upload-sarif: true   # optional; requires GHAS on private repos
+```
+
+Inputs: `preset` (`balanced` default, `strict`, `sensitive`), `paths` (default: whole workspace), `fail-on-high` (default `false`), `upload-sarif` (default `false`), `sarif-required` (default `false`). Outputs: `sarif-file` and `redacted-json-file`, relative to the workspace.
+
+The action scans the workspace it runs in and posts no PR comments; use the reusable workflow above for those. Metadata is in [`action.yml`](action.yml).
+
 ## What it does
 
 1. Checks out your repo, plus this central repo into `.helix-secrets/` (excluded from the scan)
@@ -156,6 +178,7 @@ Like the experiment, the scanner reads every text file up to 2 MiB in the reposi
 ```
 .github/workflows/helix-secrets-reusable.yml   # central reusable workflow (reference this)
 .github/workflows/helix-secrets.yml            # drop-in workflow (copy this file)
+action.yml                                     # composite GitHub Action (Marketplace metadata)
 scripts/scan.mjs                               # full-model scanner (what the workflows run)
 scripts/scan-heuristics.mjs                    # quick local scan without the model (no npm packages)
 scripts/lib.mjs                                # shared: options, file selection, masking, outputs
