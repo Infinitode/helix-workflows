@@ -1,0 +1,113 @@
+# Helix Secrets — GitHub Action metadata (GitHub Marketplace)
+#
+# Composite action: installs the locked scanner dependencies from this
+# repository, then scans the caller's workspace with the bundled ONNX model.
+# Findings are masked; secrets never leave the runner.
+#
+# Usage in a consumer repository:
+#
+#   permissions:
+#     contents: read
+#     security-events: write   # only if upload-sarif: true
+#   steps:
+#     - uses: actions/checkout@v5
+#     - uses: Infinitode/helix-workflows@v1
+#       with:
+#         preset: balanced
+
+name: Helix Secrets
+author: Infinitode
+description: Advisory secret triage with the Helix Secrets 1.0.0 ONNX model. Masked findings only; secrets never leave the runner.
+
+branding:
+  icon: lock
+  color: purple
+
+inputs:
+  preset:
+    description: "Threshold preset: balanced | strict | sensitive"
+    required: false
+    default: balanced
+  paths:
+    description: "Comma-separated files, folders or globs to scan, e.g. src/**/*.js (default: entire workspace)"
+    required: false
+    default: "."
+  fail-on-high:
+    description: "Fail the job if High-band findings exist (human review required before merge)"
+    required: false
+    default: "false"
+  upload-sarif:
+    description: "Upload helix.sarif to Code Scanning (requires security-events: write; needs GHAS on private repos)"
+    required: false
+    default: "false"
+  sarif-required:
+    description: "Fail the job if the SARIF upload fails"
+    required: false
+    default: "false"
+
+outputs:
+  sarif-file:
+    description: "Path of the SARIF report, relative to the workspace"
+    value: ${{ steps.scan.outputs.sarif-file }}
+  redacted-json-file:
+    description: "Path of the redacted JSON report, relative to the workspace"
+    value: ${{ steps.scan.outputs.redacted-json-file }}
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Node.js
+      uses: actions/setup-node@v5
+      with:
+        node-version: 22
+
+    - name: Install ONNX runtime
+      shell: bash
+      env:
+        HELIX_ACTION_PATH: ${{ github.action_path }}
+      run: |
+        for attempt in 1 2 3; do
+          npm ci --prefix "$HELIX_ACTION_PATH" --ignore-scripts --no-audit --no-fund && exit 0
+          echo "::warning::ONNX runtime install failed (attempt $attempt of 3)"
+          sleep $((attempt * 5))
+        done
+        echo "::error title=Helix Secrets::ONNX runtime could not be installed, so nothing was scanned. Re-run the job."
+        exit 1
+
+    - name: Scan workspace
+      id: scan
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        HELIX_ACTION_PATH: ${{ github.action_path }}
+        HELIX_PRESET: ${{ inputs.preset }}
+        HELIX_PATHS: ${{ inputs.paths }}
+      run: |
+        node "$HELIX_ACTION_PATH/scripts/scan.mjs" \
+          --preset "$HELIX_PRESET" \
+          --paths "$HELIX_PATHS" \
+          --format sarif --output helix.sarif \
+          --redacted-json helix.redacted.json \
+          --summary
+        echo "sarif-file=helix.sarif" >> "$GITHUB_OUTPUT"
+        echo "redacted-json-file=helix.redacted.json" >> "$GITHUB_OUTPUT"
+
+    - name: Upload SARIF to Code Scanning
+      if: ${{ inputs.upload-sarif == 'true' && hashFiles('helix.sarif') != '' }}
+      continue-on-error: ${{ inputs.sarif-required != 'true' }}
+      uses: github/codeql-action/upload-sarif@v4
+      with:
+        sarif_file: helix.sarif
+        category: helix-secrets
+
+    - name: Gate on High findings
+      if: ${{ inputs.fail-on-high == 'true' && hashFiles('helix.redacted.json') != '' }}
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      run: |
+        HIGH=$(node -p "JSON.parse(require('fs').readFileSync('helix.redacted.json','utf8')).findings.filter(f=>f.band==='High').length")
+        echo "[helix] High findings: $HIGH"
+        if [ "$HIGH" -gt 0 ]; then
+          echo "::error::Helix Secrets: $HIGH High finding(s) — human review required before merge."
+          exit 1
+        fi
